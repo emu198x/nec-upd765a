@@ -25,3 +25,4 @@ jobs:
       # and run nightly, so this measures the unit and fixture-free tests.
       coverage-floor: 95
       all-features: true
+      coverage-args: --all-features
