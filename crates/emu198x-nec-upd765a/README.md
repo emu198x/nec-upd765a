@@ -6,6 +6,9 @@ The chip exposes its state as public fields and is stepped by the machine on
 the master clock, so it owns no bus and makes no callbacks: the machine reads
 and drives its pins between ticks, the same as every Emu198x chip.
 
+Enable `dsk` to load and save CPCEMU DSK and EDSK images as the controller's
+`DiskImage`, through `dsk::parse` and `dsk::encode_extended`.
+
 ## Provenance
 
 Part of [Emu198x](https://github.com/emu198x/emu198x), a family of cycle-accurate

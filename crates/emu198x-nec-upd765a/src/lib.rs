@@ -15,6 +15,9 @@
 //! machine. Drive lines (READY, two-side, track zero, write protect,
 //! fault) are inputs the host sets; `interrupt` is an output it reads.
 
+#[cfg(feature = "dsk")]
+pub mod dsk;
+
 /// A floppy sector parsed from a disk image.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DiskSector {

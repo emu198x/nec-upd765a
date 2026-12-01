@@ -24,3 +24,4 @@ jobs:
       # Ratchet up as tests grow; never down. Corpus tests are ignored here
       # and run nightly, so this measures the unit and fixture-free tests.
       coverage-floor: 95
+      all-features: true

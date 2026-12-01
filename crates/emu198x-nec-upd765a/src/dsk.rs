@@ -1,8 +1,11 @@
-//! Compatibility adapter from the shared CPCEMU DSK codec to FDC-owned state.
-//! The decoder and its history graduated to Format198x; controller types stay
-//! here so existing machine state serialisation and call sites remain stable.
+//! Adapt CPCEMU DSK and EDSK images to the controller's disk model.
+//!
+//! [`format198x_amstrad_cpc_dsk`] holds the container layout. This module
+//! converts between its sector model and [`DiskImage`], so machine state
+//! serialisation and call sites keep the controller's own types. Moved here
+//! from emu198x/emu198x's unpublished `format-amstrad-dsk` on 2026-12-01.
 
-use emu198x_nec_upd765a::{DiskImage, DiskSector, DiskTrack};
+use crate::{DiskImage, DiskSector, DiskTrack};
 
 /// Encode the live controller image using the shared sector-model EDSK writer.
 ///
