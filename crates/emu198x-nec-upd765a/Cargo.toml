@@ -13,8 +13,15 @@ readme = "README.md"
 keywords = ["upd765", "fdc", "floppy", "emulator"]
 categories = ["emulators"]
 
+[features]
+dsk = ["dep:format198x-amstrad-cpc-dsk"]
+
 [dependencies]
+format198x-amstrad-cpc-dsk = { version = "0.1.1", optional = true }
 serde = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
 
 [lints]
 workspace = true
