@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-01
+
+### Added
+
+- A `dsk` feature. `dsk::parse` and `dsk::encode_extended` load and save
+  CPCEMU DSK and EDSK images as the controller's `DiskImage`, through
+  `format198x-amstrad-cpc-dsk`. The adapter moved here, with its history, from
+  Emu198x's unpublished `format-amstrad-dsk`.
+
+### Changed
+
+- Released from its own repository,
+  [emu198x/nec-upd765a](https://github.com/emu198x/nec-upd765a), with its
+  history. The controller itself is unchanged since 0.1.0.
+
 ## 0.1.0
 
 ### Added
