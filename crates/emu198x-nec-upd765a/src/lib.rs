@@ -75,7 +75,7 @@ pub struct DiskTrack {
 
 /// A structured floppy image: tracks × sides × sectors.
 ///
-/// Stored in [side][track] order (matching how heads physically address
+/// Stored in `[side][track]` order (matching how heads physically address
 /// the medium). Sectors within a track are kept in physical order but
 /// looked up by their ID.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
