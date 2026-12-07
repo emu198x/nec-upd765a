@@ -958,7 +958,9 @@ impl Upd765a {
                 self.st2 = 0;
                 self.head = (self.cmd_buf[1] >> 2) & 1;
                 self.sector = self.cmd_buf[4];
-                self.start_write_sector();
+                if !self.begin_clocked_write_data_search() {
+                    self.start_write_sector();
+                }
             }
             Command::ReadData | Command::ReadDeletedData => self.start_read(),
             Command::Recalibrate => self.start_motion(None),
@@ -1612,6 +1614,26 @@ impl Upd765a {
         );
     }
 
+    fn begin_clocked_write_data_search(&mut self) -> bool {
+        let drive = self.read_id_drive();
+        if self.cmd_buf[0] != 0x45
+            || self.cmd_buf[5] > 7
+            || self.disks[drive].is_none()
+            || self.writes_inhibited(drive)
+            || !self.begin_clocked_search(self.execution_status(), true)
+        {
+            return false;
+        }
+        self.exec_buf.clear();
+        self.exec_pos = 0;
+        self.exec_timeout = 0;
+        self.write_start_pending = false;
+        if !self.drive_ready(drive) {
+            self.abort_clocked_search();
+        }
+        true
+    }
+
     fn start_write_sector(&mut self) {
         let drive = (self.cmd_buf[1] & self.drive_select_mask) as usize;
         let Some(image) = self.disks[drive].as_ref() else {
@@ -1666,8 +1688,8 @@ impl Upd765a {
         // The first byte is not requested at the final command strobe. After
         // finding the ID, the head crosses gap 2 and the data sync/mark. Fuse
         // start_write_data advances 22 gap bytes, 12 zeroes, 3 A1s and a DAM
-        // in MFM (11 + 6 + 1 in FM). Our sector model retains that minimum
-        // pre-data interval; it does not model rotational ID-search latency.
+        // in MFM (11 + 6 + 1 in FM). Keep that minimum pre-data interval
+        // after the lookup or clocked ID search.
         self.write_start_pending = true;
         self.exec_timeout =
             self.write_byte_ticks() * if self.cmd_buf[0] & 0x40 != 0 { 38 } else { 18 };
