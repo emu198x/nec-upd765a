@@ -1221,21 +1221,32 @@ impl Upd765a {
             self.read_result();
             return;
         }
-        if self.command == Command::ReadData
-            && self.cmd_buf[0] & 0x40 != 0
-            && self.cmd_buf[5] <= 7
-            && self.begin_clocked_search(self.execution_status())
-        {
-            self.exec_buf.clear();
-            self.exec_pos = 0;
-            self.exec_timeout = 0;
-            self.write_start_pending = false;
+        if self.begin_clocked_read_data_search(true) {
             return;
         }
         if self.prepare_read_sector() {
             self.phase = Phase::Execution;
             self.start_read_preamble();
         }
+    }
+
+    fn begin_clocked_read_data_search(&mut self, load_head: bool) -> bool {
+        if self.command != Command::ReadData
+            || self.cmd_buf[0] & 0x40 == 0
+            || self.cmd_buf[5] > 7
+            || !self.begin_clocked_search(self.execution_status(), load_head)
+        {
+            return false;
+        }
+        self.exec_buf.clear();
+        self.exec_pos = 0;
+        self.exec_timeout = 0;
+        self.write_start_pending = false;
+        if let Some(progress) = &mut self.read_progress {
+            progress.pending_st1 = 0;
+            progress.pending_st2 = 0;
+        }
+        true
     }
 
     // Select one represented field. Preserve the existing bounded size, SK,
@@ -1445,11 +1456,21 @@ impl Upd765a {
                 self.read_result();
                 return;
             }
+            let head = self.head;
             if !self.advance_read_sector() {
                 if self.st1 == 0 && self.st2 == 0 {
                     self.st1 |= 0x80;
                 }
                 self.read_result();
+                return;
+            }
+            // A continued same-side read starts looking for the next CHRN
+            // with the head already loaded. SK and side changes retain their
+            // existing sector-level handling.
+            if self.head == head
+                && self.cmd_buf[0] & 0x20 == 0
+                && self.begin_clocked_read_data_search(false)
+            {
                 return;
             }
         }

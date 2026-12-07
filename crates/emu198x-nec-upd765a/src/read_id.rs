@@ -1,4 +1,4 @@
-//! Initial sector ID searches against clocked sector order.
+//! Sector ID searches against clocked sector order.
 
 use super::{
     Command, DiskSector, MSR_CB, MSR_DIO, MSR_RQM, Phase, Upd765a, fdc_trace_enabled, fmt_bytes,
@@ -31,7 +31,7 @@ pub(super) enum Search {
 
 impl Upd765a {
     /// Supply the motor level for a physical 300 RPM drive and opt it in to
-    /// clocked Read ID and initial MFM Read Data searches. READY is supplied
+    /// clocked Read ID and MFM Read Data searches. READY is supplied
     /// independently via [Self::set_ready].
     /// The phase starts at index and holds when stopped. Unknown drives are
     /// ignored. Hosts which omit this input retain unclocked searches.
@@ -77,9 +77,11 @@ impl Upd765a {
                         || !self.exec_buf.is_empty()
                         || self.write_start_pending
                         || !self.read_progress.as_ref().is_some_and(|progress| {
-                            progress.completed == 0
-                                && progress.pending_st1 == 0
+                            progress.pending_st1 == 0
                                 && progress.pending_st2 == 0
+                                && (progress.completed == 0
+                                    || (self.cmd_buf[0] & 0x20 == 0
+                                        && !matches!(search, Search::HeadLoad(_))))
                         })))
             {
                 return false;
@@ -140,7 +142,7 @@ impl Upd765a {
             return;
         }
         let drive = self.read_id_drive();
-        if self.begin_clocked_search(MSR_CB) {
+        if self.begin_clocked_search(MSR_CB, true) {
             return;
         }
 
@@ -154,13 +156,17 @@ impl Upd765a {
         }
     }
 
-    pub(super) fn begin_clocked_search(&mut self, status: u8) -> bool {
+    pub(super) fn begin_clocked_search(&mut self, status: u8, load_head: bool) -> bool {
         if self.read_id_timing.spindles[self.read_id_drive()].is_none() {
             return false;
         }
         self.phase = Phase::Execution;
         self.main_status = status;
-        let load = self.read_id_load_ticks(self.read_id_timing.head_load);
+        let load = if load_head {
+            self.read_id_load_ticks(self.read_id_timing.head_load)
+        } else {
+            0
+        };
         self.read_id_timing.active = Some(if load == 0 {
             Search::Id { index_pulses: 0 }
         } else {
