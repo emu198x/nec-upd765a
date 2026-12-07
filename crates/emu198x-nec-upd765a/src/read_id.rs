@@ -31,7 +31,8 @@ pub(super) enum Search {
 
 impl Upd765a {
     /// Supply the motor level for a physical 300 RPM drive and opt it in to
-    /// clocked Read ID and MFM Read Data searches. READY is supplied
+    /// clocked Read ID, MFM Read Data and initial standard MFM Write Data
+    /// searches. READY is supplied
     /// independently via [Self::set_ready].
     /// The phase starts at index and holds when stopped. Unknown drives are
     /// ignored. Hosts which omit this input retain unclocked searches.
@@ -52,9 +53,13 @@ impl Upd765a {
     /// payload. Return false and leave the timing state untouched if invalid.
     pub fn restore_read_id_timing(&mut self, timing: ReadIdTiming) -> bool {
         let read_data = self.command == Command::ReadData;
+        let write_data = self.command == Command::WriteData;
+        let data_search = read_data || write_data;
         let active = self.phase == Phase::Execution
             && (self.command == Command::ReadId
-                || (read_data && self.main_status == self.execution_status()));
+                || (data_search
+                    && self.main_status == self.execution_status()
+                    && (!write_data || self.exec_buf.is_empty())));
         if active != timing.active.is_some()
             || timing.head_load > 127
             || timing
@@ -66,23 +71,25 @@ impl Upd765a {
             return false;
         }
         if let Some(search) = timing.active {
-            if self.cmd_buf.len() != if read_data { 9 } else { 2 }
-                || (!read_data && self.main_status != MSR_CB)
+            if self.cmd_buf.len() != if data_search { 9 } else { 2 }
+                || (!data_search && self.main_status != MSR_CB)
                 || timing.spindles[self.read_id_drive()].is_none()
-                || (read_data
+                || (data_search
                     && (self.cmd_buf[0] & 0x40 == 0
                         || self.cmd_buf[5] > 7
                         || self.exec_pos != 0
                         || self.exec_timeout != 0
                         || !self.exec_buf.is_empty()
-                        || self.write_start_pending
-                        || !self.read_progress.as_ref().is_some_and(|progress| {
-                            progress.pending_st1 == 0
-                                && progress.pending_st2 == 0
-                                && (progress.completed == 0
-                                    || (self.cmd_buf[0] & 0x20 == 0
-                                        && !matches!(search, Search::HeadLoad(_))))
-                        })))
+                        || self.write_start_pending))
+                || (write_data && (self.cmd_buf[0] != 0x45 || self.read_progress.is_some()))
+                || (read_data
+                    && !self.read_progress.as_ref().is_some_and(|progress| {
+                        progress.pending_st1 == 0
+                            && progress.pending_st2 == 0
+                            && (progress.completed == 0
+                                || (self.cmd_buf[0] & 0x20 == 0
+                                    && !matches!(search, Search::HeadLoad(_))))
+                    }))
             {
                 return false;
             }
@@ -177,11 +184,16 @@ impl Upd765a {
 
     pub(super) fn abort_clocked_search(&mut self) {
         self.read_id_timing.active = None;
-        if self.command == Command::ReadId {
-            self.finish_read_id_missing(0x48, 0);
-        } else {
-            self.st0 |= 0x48;
-            self.read_result();
+        match self.command {
+            Command::ReadId => self.finish_read_id_missing(0x48, 0),
+            Command::WriteData => {
+                self.st0 |= 0x08;
+                self.write_result(0, 0);
+            }
+            _ => {
+                self.st0 |= 0x48;
+                self.read_result();
+            }
         }
     }
 
@@ -201,8 +213,14 @@ impl Upd765a {
         let Some(search) = self.read_id_timing.active else {
             return false;
         };
-        if !self.drive_ready(self.read_id_drive()) {
+        let drive = self.read_id_drive();
+        if !self.drive_ready(drive) {
             self.abort_clocked_search();
+            return true;
+        }
+        if self.command == Command::WriteData && self.writes_inhibited(drive) {
+            self.read_id_timing.active = None;
+            self.write_result(0x02, 0);
             return true;
         }
         let Search::Id { mut index_pulses } = search else {
@@ -216,7 +234,7 @@ impl Upd765a {
             return true;
         };
 
-        let Some(spindle) = self.read_id_timing.spindles[self.read_id_drive()] else {
+        let Some(spindle) = self.read_id_timing.spindles[drive] else {
             return true;
         };
         if !spindle.running {
@@ -241,19 +259,35 @@ impl Upd765a {
             let passed = |phase| (2u128 * phase * count + period) / (2 * period);
             let first = passed(before);
             let end = passed(after);
-            if first != end {
-                if self.command == Command::ReadId {
-                    let (st1, id) = id_fields(&sectors[(first % count) as usize]);
-                    self.finish_read_id(if st1 == 0 { 0 } else { 0x40 }, st1, id);
-                } else if let Some(slot) = sectors.iter().position(|s| self.matches_read_id(s))
-                    && (first..end).any(|index| index % count == slot as u128)
-                {
-                    // Keep first-represented CHRN selection for duplicate
-                    // IDs, so field and weak-copy selection still agree.
-                    self.read_id_timing.active = None;
-                    if self.prepare_read_sector() {
-                        self.start_read_preamble();
-                    }
+            if first == end {
+                return true;
+            }
+            if self.command == Command::ReadId {
+                let (st1, id) = id_fields(&sectors[(first % count) as usize]);
+                self.finish_read_id(if st1 == 0 { 0 } else { 0x40 }, st1, id);
+                return true;
+            }
+            // Write mutation selects the first represented R. Keep this
+            // selection aligned with the existing sector writer on duplicate
+            // IDs. Reads select the first complete CHRN match.
+            let slot = if self.command == Command::WriteData {
+                sectors
+                    .iter()
+                    .position(|sector| sector.id == self.sector)
+                    .filter(|&slot| self.matches_read_id(&sectors[slot]))
+            } else {
+                sectors
+                    .iter()
+                    .position(|sector| self.matches_read_id(sector))
+            };
+            if let Some(slot) = slot
+                && (first..end).any(|index| index % count == slot as u128)
+            {
+                self.read_id_timing.active = None;
+                if self.command == Command::WriteData {
+                    self.start_write_sector();
+                } else if self.prepare_read_sector() {
+                    self.start_read_preamble();
                 }
             }
         }
@@ -267,6 +301,16 @@ impl Upd765a {
             return;
         }
         let sectors = self.read_id_sectors().unwrap_or_default();
+        if self.command == Command::WriteData {
+            let st2 = sectors
+                .iter()
+                .find(|sector| sector.id == self.sector)
+                .map_or(0, |sector| {
+                    super::wrong_cylinder_status(std::slice::from_ref(sector), self.cmd_buf[2])
+                });
+            self.write_result(0x04, st2);
+            return;
+        }
         let st1 = if sectors.is_empty() { 0x01 } else { 0x04 };
         self.st2 |= super::wrong_cylinder_status(sectors, self.cmd_buf[2]);
         self.st1 |= st1;
