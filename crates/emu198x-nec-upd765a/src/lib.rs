@@ -1191,6 +1191,16 @@ impl Upd765a {
         self.start_read();
     }
 
+    fn matches_read_id(&self, sector: &DiskSector) -> bool {
+        (sector.c, sector.h, sector.id, sector.n)
+            == (
+                self.cmd_buf[2],
+                self.cmd_buf[3],
+                self.sector,
+                self.cmd_buf[5],
+            )
+    }
+
     fn start_read(&mut self) {
         self.st0 = self.cmd_buf[1] & 7;
         self.st1 = 0;
@@ -1209,7 +1219,20 @@ impl Upd765a {
         if !self.drive_ready(drive) {
             self.st0 |= 0x48;
             self.read_result();
-        } else if self.prepare_read_sector() {
+            return;
+        }
+        if self.command == Command::ReadData
+            && self.cmd_buf[0] & 0x40 != 0
+            && self.cmd_buf[5] <= 7
+            && self.begin_clocked_search(self.execution_status())
+        {
+            self.exec_buf.clear();
+            self.exec_pos = 0;
+            self.exec_timeout = 0;
+            self.write_start_pending = false;
+            return;
+        }
+        if self.prepare_read_sector() {
             self.phase = Phase::Execution;
             self.start_read_preamble();
         }
@@ -1246,23 +1269,13 @@ impl Upd765a {
                 // HD selected the physical side above; H is the recorded ID
                 // byte and can differ. Fuse seek_id and MAME sector_matches
                 // require all four ID fields before delivering data.
-                sectors.iter().find(|s| {
-                    (s.c, s.h, s.id, s.n)
-                        == (
-                            self.cmd_buf[2],
-                            self.cmd_buf[3],
-                            self.sector,
-                            self.cmd_buf[5],
-                        )
-                })
+                sectors.iter().find(|s| self.matches_read_id(s))
             };
             let Some(sec) = sec else {
                 // An ID search is now reached only after preceding data is
                 // consumed. Wrong C=FF also sets BC (NEC Dec 1978 p18).
                 self.st1 |= 4;
-                for candidate in sectors.iter().filter(|s| s.c != self.cmd_buf[2]) {
-                    self.st2 |= 0x10 | if candidate.c == 0xff { 2 } else { 0 };
-                }
+                self.st2 |= wrong_cylinder_status(sectors, self.cmd_buf[2]);
                 self.read_result();
                 return false;
             };
@@ -1522,7 +1535,8 @@ impl Upd765a {
 
     fn abort_for_media_change(&mut self, drive: usize) {
         if self.read_id_timing.active.is_some() && self.read_id_drive() == drive {
-            self.finish_read_id_missing(0x48, 0);
+            self.abort_clocked_search();
+            return;
         }
         if self.phase == Phase::Execution
             && matches!(
@@ -1975,13 +1989,24 @@ impl Upd765a {
     }
 }
 
+fn wrong_cylinder_status(sectors: &[DiskSector], requested: u8) -> u8 {
+    sectors
+        .iter()
+        .filter(|sector| sector.c != requested)
+        .fold(0, |status, sector| {
+            status | 0x10 | if sector.c == 0xff { 2 } else { 0 }
+        })
+}
+
 impl Upd765a {
     /// Advance one host tick: pace head motion, READY polling and data
     /// transfers. Call it [`Upd765a::host_tick_hz`] times a second.
     pub fn tick(&mut self) {
         self.poll_ready();
         self.tick_motion();
-        self.tick_read_id();
+        if self.tick_clocked_search() {
+            return;
+        }
 
         if self.phase == Phase::Execution && self.command == Command::FormatTrack {
             self.tick_format();
