@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.1...emu198x-nec-upd765a-v0.1.2) - 2026-12-07
+
+### Fixed
+
+- *(fdc)* clock Read ID searches against spindle phase
+
 ## [0.1.1] - 2026-12-01
 
 ### Added
