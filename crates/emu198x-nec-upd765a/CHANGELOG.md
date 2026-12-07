@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.4...emu198x-nec-upd765a-v0.1.5) - 2026-12-07
+
+### Fixed
+
+- *(fdc)* clock the initial MFM Write Data search
+
 ## [0.1.4](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.3...emu198x-nec-upd765a-v0.1.4) - 2026-12-07
 
 ### Fixed
