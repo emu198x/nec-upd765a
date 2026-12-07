@@ -1,4 +1,4 @@
-//! Initial MFM Read Data search through the public register and tick API.
+//! MFM Read Data searches through the public register and tick API.
 
 use emu198x_nec_upd765a::{DiskImage, DiskSector, DiskTrack, Upd765a};
 
@@ -47,11 +47,15 @@ fn tick(fdc: &mut Upd765a, count: usize) {
 }
 
 fn read(fdc: &mut Upd765a, sector: u8) {
+    read_through(fdc, sector, sector);
+}
+
+fn read_through(fdc: &mut Upd765a, sector: u8, eot: u8) {
     send(fdc, &[8]); // Acknowledge drive attention after spin-up.
     while fdc.read_status() & 0xc0 == 0xc0 {
         fdc.read_data();
     }
-    send(fdc, &[0x46, 0, 0, 0, sector, 2, sector, 0x2a, 0xff]);
+    send(fdc, &[0x46, 0, 0, 0, sector, 2, eot, 0x2a, 0xff]);
 }
 
 fn result(fdc: &mut Upd765a) -> [u8; 7] {
@@ -140,4 +144,71 @@ fn ready_loss_or_eject_aborts_before_payload() {
         }
         assert_eq!(result(&mut fdc), [0x48, 0, 0, 0, 0, 7, 2]);
     }
+}
+
+fn drain_sector(fdc: &mut Upd765a, sector: u8) {
+    for byte in 0..512 {
+        if byte != 0 {
+            tick(fdc, 32);
+        }
+        assert_eq!(fdc.read_status(), 0xf0);
+        assert!(fdc.interrupt);
+        assert_eq!(fdc.read_data(), sector);
+    }
+}
+
+#[test]
+fn later_sector_follows_recorded_order_and_wraps_at_index() {
+    for (ids, first_id, id_separation) in [
+        ([1, 2, 3, 4], 25_000, 50_000),
+        ([1, 3, 2, 4], 25_000, 100_000),
+        ([2, 1, 3, 4], 75_000, 150_000),
+    ] {
+        let mut fdc = controller(&ids, true);
+        // Keep head load nonzero so the command uses the initial-load path.
+        send(&mut fdc, &[3, 0xdf, 3]);
+        read_through(&mut fdc, 1, 2);
+        tick(&mut fdc, first_id + PREAMBLE);
+        drain_sector(&mut fdc, 1);
+
+        assert_eq!(fdc.read_status(), 0x30);
+        assert!(!fdc.interrupt);
+        let wait = id_separation - 511 * 32;
+        tick(&mut fdc, wait - 1);
+        assert_eq!(fdc.read_status(), 0x70);
+        assert!(!fdc.interrupt);
+        fdc.tick();
+        drain_sector(&mut fdc, 2);
+        assert_eq!(result(&mut fdc), [0x40, 0x80, 0, 0, 0, 2, 2]);
+    }
+}
+
+#[test]
+fn missing_later_sector_reports_no_data_on_second_index() {
+    let mut fdc = controller(&[1, 3, 4, 5], true);
+    read_through(&mut fdc, 1, 2);
+    tick(&mut fdc, 25_000 + PREAMBLE);
+    drain_sector(&mut fdc, 1);
+    let first_index = 200_000 - (25_000 + PREAMBLE + 511 * 32);
+    tick(&mut fdc, first_index);
+    assert_eq!(fdc.read_status(), 0x30);
+    assert!(!fdc.interrupt);
+    tick(&mut fdc, 199_999);
+    assert_eq!(fdc.read_status(), 0x30);
+    assert!(!fdc.interrupt);
+    fdc.tick();
+    assert_eq!(result(&mut fdc), [0x40, 4, 0, 0, 0, 2, 2]);
+}
+
+#[test]
+fn non_opted_in_host_keeps_contiguous_byte_slots() {
+    let mut fdc = controller(&[1, 3, 2, 4], false);
+    read_through(&mut fdc, 1, 2);
+    tick(&mut fdc, PREAMBLE);
+    drain_sector(&mut fdc, 1);
+    tick(&mut fdc, 31);
+    assert_eq!(fdc.read_status(), 0x70);
+    fdc.tick();
+    drain_sector(&mut fdc, 2);
+    assert_eq!(result(&mut fdc), [0x40, 0x80, 0, 0, 0, 2, 2]);
 }
