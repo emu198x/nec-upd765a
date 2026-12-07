@@ -18,6 +18,9 @@
 #[cfg(feature = "dsk")]
 pub mod dsk;
 
+mod read_id;
+pub use read_id::ReadIdTiming;
+
 /// A floppy sector parsed from a disk image.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DiskSector {
@@ -224,16 +227,7 @@ pub struct Upd765a {
     #[serde(default)]
     reread_count: u32,
 
-    /// Per-drive rotational position used by `ReadID`. Real µPD765A
-    /// returns whichever sector's address mark is currently passing
-    /// under the head, so successive `ReadID` calls without any
-    /// intervening Seek return *different* sectors in the order they
-    /// were written to the track. Some protection schemes (Tetris's
-    /// format-track-12, Turrican's track 1 probe) verify this by
-    /// reading N IDs in a row and checking the sequence matches an
-    /// expected layout. We approximate the rotational position with
-    /// a per-drive counter that increments on each `ReadID` call and
-    /// resets on Recalibrate or Seek.
+    /// Legacy command-count cursor for hosts that do not supply motor levels.
     #[serde(default)]
     read_id_index: [usize; 4],
 
@@ -273,6 +267,9 @@ pub struct Upd765a {
     /// datasheet interval is converted to host ticks against this, so
     /// the same chip keeps real time on a 3.5469 MHz +3 and a 4 MHz CPC.
     host_tick_hz: u64,
+    // Clocked Read ID state is saved separately to keep the postcard prefix stable.
+    #[serde(skip)]
+    read_id_timing: ReadIdTiming,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -411,6 +408,7 @@ impl Upd765a {
             ready_poll_phase: 0,
             seek_attention_unacknowledged: false,
             host_tick_hz: host_tick_hz.max(1),
+            read_id_timing: ReadIdTiming::default(),
         }
     }
 
@@ -537,6 +535,7 @@ impl Upd765a {
     pub fn insert_disk_with_writable(&mut self, drive: usize, image: DiskImage, writable: bool) {
         if drive < 4 {
             self.abort_for_media_change(drive);
+            self.reset_read_id_phase(drive);
             self.disks[drive] = Some(image);
             self.writable[drive] = writable;
             self.reread_key = None;
@@ -569,6 +568,7 @@ impl Upd765a {
     pub fn eject_disk(&mut self, drive: usize) {
         if drive < 4 {
             self.abort_for_media_change(drive);
+            self.reset_read_id_phase(drive);
             self.disks[drive] = None;
             self.writable[drive] = false;
             self.reread_key = None;
@@ -619,6 +619,7 @@ impl Upd765a {
         let fault_inputs = self.fault_inputs;
         let track = self.track;
         let pcn = self.pcn;
+        let spindles = self.read_id_timing.spindles;
         *self = Self::new(self.host_tick_hz);
         self.disks = disks;
         self.writable = writable;
@@ -630,6 +631,7 @@ impl Upd765a {
         self.fault_inputs = fault_inputs;
         self.track = track;
         self.pcn = pcn;
+        self.read_id_timing.spindles = spindles;
     }
 
     /// Repair active ID-error reads captured by earlier version-6 snapshots.
@@ -995,9 +997,10 @@ impl Upd765a {
             }
             Command::Specify => {
                 // NEC Specify: ND is persistent global transfer configuration.
-                // SRT paces motion; HUT/HLT remain explicitly unqualified.
+                // Apply HLT to clocked Read ID. HUT and other commands keep their existing timing.
                 self.step_rate = self.cmd_buf[1] >> 4;
                 self.non_dma_mode = self.cmd_buf[2] & 1 != 0;
+                self.read_id_timing.head_load = self.cmd_buf[2] >> 1;
                 self.phase = Phase::Idle;
                 self.main_status = MSR_RQM;
             }
@@ -1025,88 +1028,7 @@ impl Upd765a {
                     );
                 }
             }
-            Command::ReadId => {
-                // Return the address-mark CHRN of the sector currently
-                // under the head, then advance the per-drive
-                // rotational index so successive `ReadID` calls walk
-                // the track. Tetris's track 12 and Turrican's track 1
-                // both use a multi-`ReadID` rotation check as part of
-                // their protection — they read N consecutive IDs and
-                // confirm the sequence matches an expected layout. A
-                // chip that always returned sectors[0] from `ReadID`
-                // would fail those checks; a chip that rotates passes
-                // them, matching real silicon behaviour.
-                let drive_echo = self.cmd_buf[1] & 0x03;
-                let drive = (self.cmd_buf[1] & self.drive_select_mask) as usize;
-                let head = (self.cmd_buf[1] >> 2) & 0x01;
-                self.st1 = 0;
-                self.st2 = 0;
-
-                let track_sectors = self
-                    .disks
-                    .get(drive)
-                    .and_then(|d| d.as_ref())
-                    .and_then(|img| img.tracks.get(head as usize))
-                    .and_then(|side| side.get(self.track[drive] as usize))
-                    .map(|trk| &trk.sectors[..]);
-
-                self.st0 = (head << 2) | drive_echo;
-                let ready = self.drive_ready(drive);
-                let (c, h, r, n) = match track_sectors {
-                    _ if !ready => {
-                        // Read ID checks the existing physical READY input
-                        // before searching any ID (NEC ST0.NR; MAME
-                        // read_id_start). A mounted image is not READY.
-                        self.st0 |= 0x48;
-                        (self.track[drive], head, 1, 2)
-                    }
-                    Some(sectors) if !sectors.is_empty() => {
-                        let idx = self.read_id_index[drive] % sectors.len();
-                        let s = &sectors[idx];
-                        // DE without DD represents an ID-field CRC error.
-                        // Read ID never visits the data field: data CRC,
-                        // deleted marks and other data status cannot leak in.
-                        // NEC Dec 1978 pp17–18: ID CRC sets DE and ND;
-                        // Fuse read_id/start_read_id also reports abnormal.
-                        // DE+DD cannot establish an additional bad ID here.
-                        if s.st1 & 0x20 != 0 && s.st2 & 0x20 == 0 {
-                            self.st0 |= 0x40;
-                            self.st1 = 0x24;
-                        }
-                        self.read_id_index[drive] = self.read_id_index[drive].wrapping_add(1);
-                        (s.c, s.h, s.id, s.n)
-                    }
-                    _ => {
-                        // NEC December 1978 data sheet, p14 (Read ID),
-                        // pp17–18 (ST0/ST1): no readable ID terminates
-                        // abnormally with MA and ND. This sector-image
-                        // model does not time the two-index-pulse search.
-                        // CHRN is unspecified
-                        // on this error; retain the existing filler bytes.
-                        self.st0 |= 0x40;
-                        self.st1 = 0x05;
-                        (self.track[drive], head, 1, 2)
-                    }
-                };
-
-                self.result_buf.clear();
-                self.result_buf.push(self.st0);
-                self.result_buf.push(self.st1);
-                self.result_buf.push(self.st2);
-                self.result_buf.push(c);
-                self.result_buf.push(h);
-                self.result_buf.push(r);
-                self.result_buf.push(n);
-                self.result_pos = 0;
-                self.phase = Phase::Result;
-                self.main_status = MSR_RQM | MSR_DIO | MSR_CB;
-                // Completion IRQ is raised on both successful and abnormal
-                // Read ID results; it is not a seek/SIS attention record.
-                self.interrupt = true;
-                if fdc_trace_enabled() {
-                    eprintln!("[FDC-RES] ReadId result=[{}]", fmt_bytes(&self.result_buf),);
-                }
-            }
+            Command::ReadId => self.start_read_id(),
             Command::None => {
                 // NEC December 1978 datasheet pp.9,16: an invalid
                 // command has a one-byte ST0 result (IC=10). Fuse's
@@ -1599,6 +1521,9 @@ impl Upd765a {
     }
 
     fn abort_for_media_change(&mut self, drive: usize) {
+        if self.read_id_timing.active.is_some() && self.read_id_drive() == drive {
+            self.finish_read_id_missing(0x48, 0);
+        }
         if self.phase == Phase::Execution
             && matches!(
                 self.command,
@@ -2056,6 +1981,7 @@ impl Upd765a {
     pub fn tick(&mut self) {
         self.poll_ready();
         self.tick_motion();
+        self.tick_read_id();
 
         if self.phase == Phase::Execution && self.command == Command::FormatTrack {
             self.tick_format();
