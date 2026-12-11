@@ -37,8 +37,8 @@ The crate reads four cases out of two recorded bits: DE (bit `20` of
 |---|---|---|
 | clear | clear | No error |
 | set | clear | An ID CRC error |
-| set | set | A data CRC error |
-| clear | set | A data CRC error; weak-sector handling applies, and DD is reported |
+| set | set | A data CRC error; weak-sector handling applies, and DE and DD are reported |
+| clear | set | A data CRC error; weak-sector handling applies, and only DD is reported. No test covers this row |
 
 A sector image cannot say that both the ID and the data are bad. DE with
 DD is read as a data error only.
@@ -46,7 +46,10 @@ DD is read as a data error only.
 ### Data marks
 
 Bit `40` of `st2` (CM) means the sector has a deleted data mark. Bit `01`
-of `st2` (MD) means it has no data mark at all.
+of `st2` (MD) means it has no data mark at all. Read Data and Read Deleted
+Data stop at a sector with MD. Read Track reads it anyway and reports MD.
+Scan ignores MD and treats a recorded ST1 MA bit, or stored data shorter
+than the sector, as a missing data mark.
 
 ### The `dsk` feature
 
@@ -65,15 +68,18 @@ Deleted Data only, never to Read Track.
 The crate counts consecutive reads of the same sector, identified by drive,
 physical cylinder, head and sector number. The count is 0 on the first read
 and goes up by one each time the same sector is read again with no other
-sector read in between. Reading a different sector, completing a write,
-formatting a track, inserting a disk or ejecting one resets it. A sector
+sector read in between. Reading a different sector with Read Data or Read
+Deleted Data, completing a write, formatting a track, inserting or ejecting
+a disk in any drive, or `reset()` resets it. Read Track, Read ID and Scan
+leave it alone. A sector
 counts as read when its first byte is offered, not when it is selected.
 
 ### Stored copies
 
 If a sector's stored data is longer than the sector and is a whole number
 of times its length, the crate treats it as that many copies. Read number k
-returns copy k modulo the number of copies, unchanged.
+returns copy k modulo the number of copies, unchanged. This applies to
+clean sectors too.
 
 This follows the extended DSK definition's section on storing multiple
 versions of weak sectors, which describes copies as whole multiples of the
@@ -111,13 +117,15 @@ emulator, not because it was measured.
 The suite's decision record sets limits on this model that still bind the
 crate:
 
-- It triggers only on a recorded data CRC error, never on a clean sector.
+- The recipe triggers only on a recorded data CRC error, never on a clean
+  sector. Stored copies rotate whatever the recorded status.
 - It depends only on the re-read count, never on time or rotation.
 - It is one recipe for all disks. A title that needs a different recipe is
   a reason to find a better dump, not to add a second recipe.
 - Stored copies always win over the recipe.
 
-The result status still reports the recorded CRC error on every read.
+Every read that reaches the end of the sector still reports the recorded
+CRC error.
 
 Tested by `marginal_sector_first_read_is_recorded_bytes_verbatim`,
 `marginal_sector_second_read_varies_bytes`,
@@ -131,7 +139,7 @@ Stored copies have no test in this repository; see
 ## Writing
 
 A disk is mounted read-only by `insert_disk`. `insert_disk_with_writable`
-mounts it writable. Writes change the image in the controller's memory
+takes a flag that says whether the mount is writable. Writes change the image in the controller's memory
 only. The crate never writes to a file.
 
 `disk_for_export` lends the host the live image so it can save it. It
@@ -181,8 +189,9 @@ needs no separate image.
 
 Three things a host must know:
 
-- **Spindle state is separate.** Save `read_id_timing()` beside the
-  controller and restore it with `restore_read_id_timing()`. See
+- **Spindle state is separate.** The spindle state, the programmed head
+  load time and any search in progress are saved apart from the rest of
+  the controller. Save `read_id_timing()` beside the controller and restore it with `restore_read_id_timing()`. See
   [Rotation](timing-and-drive-interface.md#rotation).
 - **The command list is append-only.** The saved form identifies the
   command in progress by its position in a list, so new commands are added
@@ -191,7 +200,8 @@ Three things a host must know:
 - **Call `after_restore()` after loading.** It repairs one case: a state
   saved by an older version in the middle of a Read Data or Read Deleted
   Data on a sector with an ID CRC error, which that version would have
-  delivered. It ends the command with the ID CRC error instead. It changes
+  delivered. It ends the command with the ID CRC error instead, and drops
+  any control mark the old version had already counted. It changes
   nothing else.
 
 `reattach_disk` mounts an image without treating it as a disk change. It

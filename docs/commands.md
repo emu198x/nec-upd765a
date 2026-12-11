@@ -44,8 +44,10 @@ and the head select (HD) in bit 2.
 | anything else | Invalid | 1 | 1 |
 
 The crate ignores the top three bits when it picks the command. A Read
-Track with MT or SK set is accepted and the bits have no effect (tested by
-`track_ignores_mt_and_sk_and_preserves_source`). The chip: the 1978 data
+Track with MT or SK set is accepted and the bits have no effect.
+`track_ignores_mt_and_sk_and_preserves_source` shows that `E2` is accepted
+and reads the track; its single-sided image has no deleted marks, so it
+cannot show that MT and SK do nothing. The chip: the 1978 data
 sheet's command table (printed p8) fixes MT at 0 for Read Track and shows SK
 as a variable bit, and its text (printed p14) says multi-track and skip
 operations are not allowed. Neither says whether the part rejects or ignores
@@ -61,11 +63,14 @@ register. Reading the data register when there is nothing to read returns
 ### No terminal count
 
 The crate has no terminal count input. A read, write or scan runs until it
-reaches the sector named by EOT, or until an error. The crate's source
-records that the +3 supplies no terminal count.
+reaches the sector named by EOT, or until an error. Read Track instead
+counts EOT sectors. The crate's source records that the +3 supplies no
+terminal count.
 
-When a multi-sector command ends at EOT without terminal count, the crate
-reports abnormal termination with EN: ST0 has `40` set and ST1 has `80` set.
+When a read or write reaches EOT without terminal count and no other
+status is set, the crate reports abnormal termination with EN: ST0 has `40`
+set and ST1 has `80` set. This applies to a single-sector command too. A
+skip at EOT, and a Scan whose last sector matched, end without EN.
 The chip: the 1978 data sheet explains termination by terminal count
 (printed p12), and its Table 2 (printed p13) gives the result C, H, R and N
 only for commands the processor terminates. It defines EN as access beyond
@@ -85,14 +90,16 @@ this rule and MAME accepts other commands; the crate does not follow them.
 Nobody has measured which the hardware does.
 
 A READY change does not set this block; only a Seek or Recalibrate
-completion does.
+completion does. One Sense Interrupt Status lifts the block, even if other
+units still have completed seeks waiting.
 
 Tested by `unacknowledged_seek_rejects_other_command_without_losing_status`.
 
 ## Invalid
 
 Any unrecognised opcode gives a one-byte result: ST0 = `80`. The controller
-then accepts the next command. No interrupt is raised.
+then accepts the next command. No interrupt is raised (the code does not
+raise one; no test checks it).
 
 The chip: the 1978 data sheet, printed pp9 and 16, gives an invalid command
 a one-byte ST0 result with interrupt code 10.
@@ -173,9 +180,15 @@ background. Its result is collected with Sense Interrupt Status.
    follow at the programmed step interval. The seek completes one interval
    after the last step.
 5. If READY drops while the unit is seeking, the seek ends with ST0 = `68`
-   plus the HD and unit bits.
+   plus the HD and unit bits (pinned by
+   `readiness_and_t0_use_logical_samples_while_aliases_move_one_physical_head`).
+   No test pins step 1.
 
 Completion raises the interrupt and stores ST0 for Sense Interrupt Status.
+
+A reset abandons a seek in progress: no further steps and no completion
+interrupt. The unit keeps its present cylinder number and the head stays
+where it is.
 
 The chip: the 1978 data sheet (printed p15) describes stepping by comparing
 the new cylinder number with the present one, and specifies not ready with
@@ -201,7 +214,8 @@ Tested by
 Bytes: `07`, unit.
 
 The controller returns to idle and sets the unit's busy bit, as for Seek.
-The unit's present cylinder number is set to 0 at once.
+If the unit is already seeking, the command is ignored, as for Seek.
+Otherwise the unit's present cylinder number is set to 0 at once.
 
 1. If the unit is not ready, the command ends at once with ST0 = `68` plus
    the unit bits. The physical head does not move.
@@ -212,13 +226,20 @@ The unit's present cylinder number is set to 0 at once.
    interval.
 4. After 77 steps without Track Zero the command ends with ST0 = `70` plus
    the unit bits (abnormal termination, seek end, equipment check).
+5. If READY drops during the search, the command ends with ST0 = `68` plus
+   the unit bits.
 
 ST0 carries only the two unit bits for Recalibrate; the head bit is 0.
 
 The chip: the 1978 data sheet (printed p16) applies the Seek rule about
-READY to Recalibrate. The 77-step limit is in the crate's code and tests; I
-did not find the page that states it in the suite's records, so treat it as
-uncited here.
+READY to Recalibrate. The same page gives the 77-step limit: if Track Zero
+is still low after 77 step pulses, the controller sets SE and EC and ends
+the command abnormally. EC is defined on printed p17, and the A/B data
+sheet repeats the limit (printed 5-12).
+
+A reset abandons a recalibrate in progress: no further steps and no
+completion interrupt. The unit keeps its present cylinder number and the
+head stays where it is.
 
 MAME also returns `68` for a Recalibrate on a drive that is not ready. Fuse
 reports it as a READY change instead; the crate does not.
@@ -235,7 +256,9 @@ Tested by
 Bytes: `08`.
 
 The crate keeps one pending status slot per logical unit. A slot is filled
-by a Seek or Recalibrate completion or by a READY change.
+by a Seek or Recalibrate completion or by a READY change. A READY change
+fills only an empty slot. A Seek or Recalibrate completion replaces
+whatever the slot holds, so a waiting READY-change status is lost.
 
 - If any slot is full, the result is two bytes: that unit's ST0, then its
   present cylinder number. The lowest-numbered full unit is reported and its
@@ -299,10 +322,12 @@ which Read ID ignores. See [Disk model](disk-model.md#crc-errors).
 
 It depends on whether the host has supplied a motor level for the drive.
 
-**Without a motor level** the crate keeps a cursor per physical drive. Each
-Read ID returns the next sector in recorded order and advances the cursor.
-The result is immediate. Inserting or ejecting a disk and formatting a
-track reset the cursor.
+**Without a motor level** the crate keeps one cursor per physical drive,
+shared by every track and side. Each Read ID returns the sector at the
+cursor, taken modulo the number of sectors on the track under the head, and
+advances the cursor. The result is immediate. Inserting or ejecting a disk,
+formatting a track or resetting the controller sets the cursor to 0; a Seek
+does not.
 
 **With a motor level** the search is clocked:
 
@@ -393,6 +418,8 @@ The chip:
   covers an ID or data CRC error; DD covers the data field only (printed
   pp17–18).
 - A missing data mark sets both MA and MD (A/B data sheet, printed 5-12).
+  MAME also sets MA and MD and stops before any data. Fuse also stops
+  before any data but sets only MD (from reading its source, not a run).
 - With SK set, Read Data skips a sector with a deleted mark and reads the
   next; Read Deleted Data does the converse (1978 data sheet, printed
   pp12–13).
@@ -422,9 +449,10 @@ field has been read to the end.
 
 ### After each sector
 
-1. If the sector had a data CRC error, the command ends: ST1 has `20`, and
-   ST2 has `20` when the recorded status says the error is in the data
-   field.
+1. If the sector had a data CRC error, the command ends. ST1 and ST2 gain
+   the sector's recorded status bits, so ST2 has `20` (DD), and ST1 has
+   `20` (DE) only when the recorded ST1 has it. No test covers a sector
+   recorded with DD alone.
 2. If CM was set, the command ends.
 3. If R is less than EOT, R goes up by one and the next sector is sought.
 4. If R equals EOT, MT is set and the head is 0, the crate switches to head
@@ -433,8 +461,13 @@ field has been read to the end.
 5. Otherwise the command ends at EOT. If no status bits are set, ST1 gains
    `80` (EN).
 
-So a clean read that reaches EOT ends with `40 80 00 C H R N`, where R is
-the last sector read. The crate does not advance C or reset R.
+So a clean read that reaches EOT ends with ST0 = `40` plus HD and unit,
+ST1 = `80`, ST2 = `00`, then C, H, R and N, where R is the last sector
+read. The crate does not advance C or reset R.
+
+If side 1 holds no matching sector, the command ends with ND and HD set,
+for example `44 04 00 C 01 01 N`, after side 0's data has been sent
+(`absent_recorded_side_fails_after_side_zero_payload_and_recovers`).
 
 The chip: with MT set, the controller continues from the last sector of
 side 0 to sector 1 of side 1 (A/B data sheet, printed 5-7).
@@ -442,10 +475,13 @@ side 0 to sector 1 of side 1 (A/B data sheet, printed 5-7).
 ### Skipped sectors
 
 A skipped sector offers no bytes. After skipping, the crate moves on as in
-steps 3 to 5 above.
+steps 3 and 4 above. If neither applies, step 5 does not: the command ends
+as described below, without EN.
 
 If every sector up to EOT is skipped and nothing was read, the result is
-`40 04 00 C H R N` with R as given in the command. If sectors were read
+ST0 = `40` plus HD and unit, then `04 00 C H R N`, with R as given in the
+command. The tests pin this only with R = EOT, where the two readings of R
+coincide. If sectors were read
 first and the last ones are skipped, the result is normal termination with
 R one past the last sector visited: for example `00 00 00 00 00 03 02`
 after reading sector 1 and skipping sector 2 with EOT = 2.
@@ -456,18 +492,23 @@ them and the reference emulators disagree. See
 
 ### Result C, H, R and N
 
-C and N are the command's. R is the sector the command stopped on. H is the
+C and N are the command's. R is the sector the command stopped on, except
+in the skip cases above. H is the
 command's H, which the MT switch may have changed to 1. ST0's HD bit shows
 the physical side.
 
 ### Read timing
 
-The main status register shows `70` during execution in non-DMA mode while
-no byte is waiting, and `F0` when one is.
+In non-DMA mode the main status register shows `70` while a sector is
+being transferred and no byte is waiting, and `F0` when one is. During a
+clocked ID search it shows `30`.
 
 Without a motor level, and always for Read Deleted Data and FM, the first
-byte of a sector is offered 39 byte times (MFM) or 19 byte times (FM) after
-the sector is selected. Bytes then arrive every
+byte of the command's first sector is offered 39 byte times (MFM) or 19
+byte times (FM) after the command starts. Later sectors add no gap: the
+next sector's first byte is due one byte time after the previous sector's
+last byte (`non_opted_in_host_keeps_contiguous_byte_slots`). Bytes then
+arrive every
 32 µs (MFM) or 64 µs (FM). A late read does not move the next byte. If a
 byte is still waiting when the next is due, the command ends with OR.
 
@@ -477,15 +518,20 @@ twice first, the command ends with ST1 = `04` (ND), or `01` (MA) when the
 track holds no sectors, plus WC and BC as above. Once the ID is found the
 39 byte times above follow. Later sectors on the same side are found the
 same way, without a second head load wait, but only when SK is clear. With
-SK set, or after a switch to side 1, later sectors are selected at once.
+SK set, or after a switch to side 1, later sectors are selected at once,
+and their first byte follows on the next byte slot with no 39-byte wait.
+
+While the motor level is low the disk does not turn, so a clocked search
+for Read ID or Read Data waits until the motor runs again, READY drops or
+the disk is ejected.
 
 See [Timing and the drive interface](timing-and-drive-interface.md) for
 what these intervals rest on.
 
 ### Weak sectors
 
-Re-reading a sector with a recorded data CRC error can return different
-bytes. See [Disk model](disk-model.md#weak-sectors).
+Re-reading a sector can return different bytes when the image stores
+several copies of it, or when it has a recorded data CRC error. See [Disk model](disk-model.md#weak-sectors).
 
 ### Tests
 
@@ -552,10 +598,12 @@ Status builds up as the command runs:
 
 - **ND** (`04`) is recomputed at each sector. It is set when that sector's
   recorded C, H, R and N differ from the command's, and cleared when they
-  match. The value in the result reflects the last sector read.
-- **DE** (`20` in ST1) and **DD** (`20` in ST2) are kept once a sector with
-  that recorded status has been read to the end. Reading continues past the
-  error.
+  match. The value in the result reflects the sector the command was on
+  when it ended, even if the host had read only part of it.
+- Any status bits the image records for a sector, **DE** (`20` in ST1) and
+  **DD** (`20` in ST2) included, are added to ST1 and ST2 once that sector
+  has been read to the end; only ND is worked out again at the next
+  sector. Reading continues past the error.
 - **CM** (`40` in ST2) is set when a sector with a deleted mark is read.
 - An ID CRC error on the sector being read is kept even if the host then
   misses a byte. A data CRC error on a sector not yet read to the end is
@@ -598,10 +646,12 @@ not an oracle for the disputed values.
 ## Write Data (`05`) and Write Deleted Data (`09`)
 
 Bytes: opcode with MT and MF; HD and unit; C; H; R; N; EOT; GPL; DTL. The
-crate ignores SK and GPL.
+crate ignores GPL. SK has no effect except that a write with SK set never
+uses the clocked search.
 
-The two commands differ only in the data mark they leave on the sector:
-normal for `05`, deleted for `09`.
+In the crate the two commands differ in the data mark they leave on the
+sector (normal for `05`, deleted for `09`), and only Write Data can use the
+[clocked search](#clocked-search).
 
 ### Starting
 
@@ -643,11 +693,15 @@ The host supplies 128 × 2^N bytes, or DTL bytes (at most 128) when N is 0.
    protection again. It then records the new data mark and marks the sector
    as having a data CRC error, before asking for any byte.
 3. Each byte the host writes goes into the image at once. The host has one
-   byte time to supply each.
+   byte time to supply each. Write protection is checked again at each
+   byte; if it is set, the command ends with ST1 = `02` and that byte is not
+   written.
 4. If the host misses a byte, the command ends with ST1 = `10` (OR). The
    bytes already written stay, with the new mark and the CRC error.
-5. When the last byte arrives, any remainder of an N = 0 field is filled
-   with zeros, the CRC error is cleared and the mark is kept.
+5. At the end of the last byte's slot, the crate checks write protection
+   once more. If writing is still allowed, it fills any remainder of an
+   N = 0 field with zeros, clears the CRC error and keeps the mark. If not,
+   the command ends with ST1 = `02` and the sector keeps the CRC error.
 
 A complete write therefore replaces a deleted mark or a bad data CRC. An
 interrupted one leaves a sector that reads back with a data CRC error.
@@ -662,6 +716,8 @@ host byte.
 - If R is less than EOT, R goes up by one and the next sector starts.
 - If R has reached EOT, MT is set and the head is 0, the crate moves to
   head 1, sector 1.
+- The checks under [Starting](#starting-1) run again for each later
+  sector.
 - Otherwise the command ends with `40 80 00` and result C + 1, R = 1. With
   MT set, the result H and ST0's HD bit return to 0.
 
@@ -674,12 +730,17 @@ sheet's Table 2 covers only commands ended by terminal count. See
 With a motor level for the drive, a Write Data with exactly the opcode byte
 `45` (MFM, no MT, no SK) waits the head load time and then for the wanted
 ID to rotate under the head before step 1 above. If the index passes twice
-first, the command ends with ST1 = `04`. Losing READY during the search
-ends it with ST0 `48`; write protection ends it with ST1 = `02`. Nothing is
-written in either case.
+first, the command ends with ST1 = `04`, plus WC and BC in ST2 if the first
+sector with that R has the wrong C. A sector whose R matches but whose C, H
+or N differs counts as not found, so in a clocked search those cases also
+end only at the second index. READY low at the start, or lost during the
+search, ends it with ST0 `48`; write protection ends it with ST1 = `02`.
+Nothing is written in any of these cases.
 
-Write Deleted Data, FM writes, MT writes and every sector after the first
-do not use the clocked search.
+Write Deleted Data, FM writes, MT writes, SK writes and every sector after
+the first do not use the clocked search. Nor does a write with N greater
+than 7, no disk or write protection set; those go straight to the checks
+under Starting.
 
 ### Tests
 
@@ -729,7 +790,8 @@ All of these leave the disk unchanged. The result C, H and R are 0 and N is
 the command's.
 
 The chip: a Format Track started when the drive is not ready ends
-abnormally (1978 data sheet, printed p14).
+abnormally (1978 data sheet, printed p14). MAME also checks READY before
+write protection and returns ST0 `48`.
 
 ### Transferring
 
@@ -743,8 +805,9 @@ sector's ID.
 3. When the fourth byte arrives the crate writes the sector into the image
    at that position on the track: the four ID bytes as given, 128 × 2^N
    bytes of D using the command's N, and no error or deleted status.
-4. The next sector's first byte is requested one sector's length later, so
-   that slow service from the host does not stretch the track.
+4. Each sector's first byte is requested one sector's length after the
+   previous sector's first byte was requested, however quickly the host
+   answered, so slow service does not stretch the track.
 5. After the last sector the crate waits out the rest of the revolution,
    then removes any sectors of the old track beyond SC and ends normally.
 
@@ -753,17 +816,18 @@ ID is recorded but does not change the length.
 
 Sectors already written stay written if the command ends early. The crate
 commits a sector only when its fourth ID byte arrives; it does not model a
-partly written ID or what is left of the old track.
+partly written ID or what is left of the old track. No source says when the
+real part commits an ID. Fuse also commits after the fourth ID byte.
 
 Write protection is checked again at every byte and every deadline, and
 ends the command with ST1 = `02`. Ejecting the disk ends it with ST0 =
-`48`.
+`48` + HD, unit.
 
 ### Result
 
 | Ending | ST0 | C H R N |
 |---|---|---|
-| Normal | `00` + HD, unit | The last ID supplied, with R + 1 |
+| Normal | `00` + HD, unit | The last ID supplied, with R + 1 (`FF` wraps to `00`) |
 | Abnormal, after at least one whole ID | `40` or `48` + HD, unit | The last whole ID supplied, R unchanged |
 | Abnormal, before any whole ID | `40` or `48` + HD, unit | `00 00 00` and the command's N |
 
@@ -806,6 +870,9 @@ changes the disk.
 | The sector has a deleted mark and SK is set | The sector is skipped and ST2 gains `40` (CM) |
 | Stored data shorter than 128 × 2^N, or recorded ST1 bit 0 set | ST1 `01` (MA), ST2 `01` (MD) |
 
+If skipping carries R past EOT, the command ends with ST0 `40`, ST1 `80`
+(EN) and ST2 `44` (CM and SN).
+
 The crate does not test the READY input for Scan, only whether a disk is
 mounted.
 
@@ -840,7 +907,8 @@ wildcard.
 3. If the sector has a deleted mark and SK is clear, the command ends
    normally with CM set, whatever SN says.
 4. Otherwise R goes up by STP. If that is at most EOT the next sector is
-   compared. If R was exactly EOT, MT is set and the head is 0, the scan
+   compared, after the checks under [Starting](#starting-3) run again for
+   it. If R was exactly EOT, MT is set and the head is 0, the scan
    moves to head 1, sector 1.
 5. Otherwise the command ends with ST0 `40`, ST1 `80` (EN) and SN set.
 

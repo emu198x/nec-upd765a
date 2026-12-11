@@ -74,10 +74,11 @@ to host ticks at that rate. The +3 ticks the chip once per CPU T-state
 One `tick()` does four things, in this order:
 
 1. advances the READY polling timer;
-2. advances head motion for every drive that is seeking;
+2. advances head motion for every unit that is seeking;
 3. advances the spindle of every drive whose motor input the host supplies,
    and any ID search in progress;
-4. advances the byte clock of the command in its execution phase.
+4. advances the byte clock of the command in its execution phase, except
+   on a tick where a clocked search is in progress.
 
 All intervals assume the timings NEC gives for a 4 MHz controller clock at
 250 kbit/s MFM (125 kbit/s FM) and a 300 rpm drive. The crate has no setting
@@ -108,11 +109,15 @@ own defaults, not established power-on values.
 
 ### What the crate does not have
 
-- No terminal count input. Nothing in the API ends a transfer early, so a
-  read or write always runs to its end-of-track sector or to an error.
+- No terminal count input. Only a disk change or `reset()` ends a transfer
+  early. Otherwise a read or write runs to its end-of-track sector or to an
+  error.
 - No DMA request or acknowledge signals. Bytes always move through the data
   register.
-- No flux, gaps or index hole. A disk is a list of sectors per track.
+- No flux or gaps, and no index signal. The index exists only inside the
+  clocked searches described under
+  [Rotation](timing-and-drive-interface.md#rotation). A disk is a list of
+  sectors per track.
 
 ### Unit select and aliasing
 
@@ -131,6 +136,7 @@ unit, whatever the mask. Results echo the unit bits the command gave. See
 
 `reset()` returns the controller to its initial state but keeps:
 
+- the host tick rate;
 - mounted disks and their read-only flags;
 - the drive-select mask;
 - every drive input level the host has set;
@@ -146,5 +152,5 @@ drive lines or how long it takes.
 ### Diagnostics
 
 Setting the environment variable `EMU198X_FDC_TRACE` makes the crate print
-every command and result to standard error. For Read ID it also prints the
-sector layout of the track under the head.
+every command, and every result except Invalid's, to standard error. For
+Read ID it also prints the sector layout of the track under the head.

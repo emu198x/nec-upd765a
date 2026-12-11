@@ -24,7 +24,7 @@ The emulators:
 |---|---|
 | Fuse | Fuse's controller, drive and CRC source at commit `0ff7fe67`, unmodified, built into a small test host. Not the Fuse application |
 | MAME | An installed MAME 0.289 binary emulating the +3, with the CPU parked and the controller's ports driven by script. The binary's source revision is unknown |
-| Arnold | The controller source from Kevin Thacker's Arnold, from an archive captured in 2017, built into a test host |
+| Arnold | Arnold's controller, drive-interface and drive source (`fdc.c`, `fdi.c`, `fdd.c`), unmodified, from Kevin Thacker's archive captured in 2017, built into a test host that supplied only the disk image |
 | zxsp | The controller source from zxsp at commit `27d2c30d`, built into a test host |
 
 Result bytes are ST0 ST1 ST2 C H R N in hexadecimal.
@@ -109,11 +109,13 @@ bytes transferred.
 | N = 8, N = 255 | 0 B, `40 01 00` | Not run | Not run |
 
 The crate and MAME agreed on every data and result byte in 26 of the 39
-cases. The rest are either differences in what each emulator was given (a
-sector image for the crate, a raw track for the others) or real
-disagreements. The rows where the image holds the wrong number of bytes
-compare unlike things: the crate pads a short sector with zeros, while the
-others read CRC and gap bytes from a real track.
+cases. Of the other 13, five were run on the crate only (no disk, and
+N = 6, 7, 8 and 255). The remaining eight are either differences in what
+each emulator was given (a sector image for the crate, a raw track for the
+others) or real disagreements. The rows where the image holds the wrong
+number of bytes compare unlike things: the crate pads a short sector with
+zeros and cuts a long one to 512 bytes, while the others read the real
+track, where the CRC follows the actual field length.
 
 ### Read Track opcode bits
 
@@ -132,7 +134,8 @@ in the crate. The other emulators cannot be given that condition.
 
 ### CRC errors
 
-One sector, raw track images with the real CRC bytes damaged. The crate
+One sector. Fuse and MAME read raw tracks with the real CRC bytes damaged;
+the crate read a sector image with the matching CRC flags set. The crate
 and Fuse columns show ST1 ST2; the MAME column shows ST0 ST1 ST2.
 
 | Damage | Crate before the fix | Fuse | MAME |
@@ -174,7 +177,11 @@ MAME's intervals before the first bytes were 30 to 31 µs.
 
 ### DTL with N = 0
 
-Bytes the host received, both read commands, each twice.
+Command `46 00 00 00 01 00 01 2A DTL` for Read Data and `4C` for Read
+Deleted Data: MFM, C = 0, H = 0, R = 1, N = 0, EOT = 1. MFM with N = 0 is
+the combination the NEC text in the APC guide says the controller cannot
+perform (see [Known gaps](known-gaps.md#n--0-with-dtl--0)). Bytes the host
+received, both read commands, each twice.
 
 | DTL | Fuse | MAME |
 |---|---|---|
@@ -194,9 +201,13 @@ from 1 to 255.
 
 ### Read Data when every sector is skipped
 
-One sector, R = 1, EOT = 1, with the data mark the command does not want.
+R = 1, EOT = 1, N = 2, MFM, drive 0, non-DMA (Specify `03 DF 03`).
 Command `66 00 00 00 01 02 01 2A FF` for Read Data with SK; `46` without
-SK; `6C` and `4C` for Read Deleted Data. No terminal count.
+SK; `6C` and `4C` for Read Deleted Data. No terminal count. Each case ran
+on a track holding only sector 1, with the data mark the command does not
+want, and on one that also holds sector 2 with the wanted mark beyond EOT.
+The results were the same, and sector 2's data was never sent. Fuse was
+configured as a µPD765A at 8 MHz for these runs.
 
 | Emulator | SK set | SK clear |
 |---|---|---|
@@ -208,16 +219,30 @@ SK; `6C` and `4C` for Read Deleted Data. No terminal count.
 
 The crate's row is the result its tests hold, not a fresh run.
 
-No two agree on the SK row:
+No two agree on both data and result in the SK row. Arnold and MAME return
+the same result bytes, but MAME transferred the sector:
 
-- Fuse and MAME did not skip at all. Fuse overwrites its SK flag from a
-  bit of the second command byte. MAME pushes the data without checking
-  SK.
+- Fuse and MAME did not skip at all. In the Fuse source that ran, a later
+  line overwrites the SK flag with bit 5 of the second command byte, which
+  is 0 in these commands. MAME's source, read at commit `9391e1ef`, sends
+  the data without checking SK when there is no terminal count. The MAME
+  binary that ran may not have been built from that source. Both
+  explanations cover these runs only.
 - zxsp skipped, but also sent no data with SK clear, which is wrong by the
-  data sheet's own description. So its SK result cannot be trusted.
+  data sheet's own description. So its SK result cannot be trusted. Its
+  status for the skipped read, `00 80 00 01 00 01 02`, is the same as for
+  a normal read of a matching sector, and its source says its end-of-track
+  ST0 is chosen for +3DOS compatibility, so that status reflects a choice
+  rather than a measurement.
 - Arnold skipped, and behaved correctly with SK clear and with a matching
-  mark. It is the only one that passed its controls. It reports EN and CM
-  where the crate reports ND.
+  mark. It is the only one that both skipped and passed its controls. It
+  reports EN and CM where the crate reports ND.
+
+With the skipped sector's data CRC bytes really damaged, zxsp sent no data
+and returned `40 20 20 00 00 01 02`, so it checks the CRC of a sector it
+skips. Arnold, given only a recorded CRC error (last row below), did not
+report one. The inputs differ, so this is not a disagreement on the same
+case.
 
 Arnold's other results, for comparison with the crate's behaviour:
 
@@ -228,13 +253,16 @@ Arnold's other results, for comparison with the crate's behaviour:
 | Matching mark, recorded data CRC error | 512 B, `40 20 20 00 00 01 02` |
 | Skipped sector with a recorded CRC error | 0 B, `40 80 40 00 00 01 02` |
 
+Arnold's CRC cases set the error in the image's recorded status. The CRC
+bytes themselves were not damaged.
+
 The SK-clear column shows a second difference. Fuse, MAME and Arnold all
 report normal termination (`00`) with CM set when a sector with the wrong
 mark is read. The crate reports abnormal termination (`40`) with CM. See
 [Known gaps](known-gaps.md#control-mark-and-abnormal-termination).
 
-In the second row Arnold keeps CM set after skipping. The crate does not
-set CM for a skipped sector.
+When Arnold skips sector 1 and then reads sector 2, it keeps CM set from
+the skipped sector. The crate does not set CM for a skipped sector.
 
 ## Scan
 
@@ -256,8 +284,9 @@ is satisfied stops after that sector.
 - MAME does not stop at the first match. Its result there was
   `40 80 04 00 00 02 02`.
 - Unmodified Fuse stops too early when the first sector does not match: it
-  adds STP to R and then its shared read helper adds one again and tests
-  EOT. Its not-satisfied flag also carries over between sectors.
+  adds STP to R before calling its shared read helper, which tests EOT
+  against that value and only then adds one again. Its not-satisfied flag
+  also carries over between sectors.
 - "Fuse, patched" is Fuse with a four-line local fix for those two faults.
   It was never sent upstream and is not a reference.
 
@@ -266,9 +295,10 @@ R = 1 and Fuse R = 2. Not settled.
 
 ### MAME's other differences
 
-From an earlier run of sixteen cases, MAME 0.289 also: reports CM on
+From two earlier runs of sixteen cases, MAME 0.289 also: reports CM on
 sectors with a normal mark when bit `08` of the opcode is set; reverses
-Scan Low or Equal and Scan High or Equal; and ignores STP.
+Scan Low or Equal and Scan High or Equal; never fires the hit condition;
+and ignores STP.
 
 ## Write Deleted Data
 
@@ -279,9 +309,13 @@ back with Read Deleted Data and carries the deleted mark.
 
 Four step rates, with the controller at 4 MHz. Fuse's figures are host
 ticks at 3,546,895 a second between steps; MAME's are the time from the
-command to completion, polled every microsecond.
+command to completion, polled every microsecond. Journeys were 0→1, 1→3,
+3→1 and 1→1. Fuse ran each twice; MAME ran each at 1 µs and 32 µs polling,
+which bracketed the same times. Every completion returned Sense Interrupt
+Status `20` and the target cylinder. Fuse truncates each interval to whole
+host ticks, so 32 ms (113,500.64 ticks) shows as 113,500.
 
-| SRT | Data sheet interval | Fuse, between steps | MAME, one step | MAME, two steps |
+| SRT | Data sheet interval | Fuse, between steps | MAME, one step | MAME, two steps (1→3 or 3→1) |
 |---|---|---|---|---|
 | `0` | 32 ms | 113,500 ticks | 32.013 ms | 64.015 ms |
 | `1` | 30 ms | 106,406 ticks | 30.013 ms | 60.015 ms |
@@ -290,14 +324,15 @@ command to completion, polled every microsecond.
 
 - Fuse steps as soon as the last command byte is written, waits the
   interval before the next step, and signals completion one interval after
-  the last. The crate does the same.
+  the last. The crate does the same, except that it rounds the interval up
+  to a whole tick where Fuse truncates (113,501 ticks at SRT 0).
 - MAME's totals fit one interval a step, plus 2.5 µs a step, plus 10 µs at
   the end.
 - A seek to the current cylinder completed at once in Fuse and after 10 µs
   in MAME.
 
 Before this work the crate completed every seek after a fixed 256 host
-ticks whatever SRT said. That is why the comparison was made.
+ticks, whatever SRT or the distance was. That is why the comparison was made.
 
 ## Sense Interrupt Status and READY
 
@@ -311,6 +346,9 @@ No runs; the suite's records compare by reading source.
 | Recalibrate on a drive that is not ready | Reported as a READY change | ST0 `68` | ST0 `68` |
 | Seek on a drive that is not ready | Interrupt code `C0` | ST0 with NR, abnormal and SE | As MAME |
 | Result interrupt cleared at | Last result byte | First result byte | First |
+
+MAME's source comments say its authors were unsure how the interrupt
+should behave with more than one event pending.
 
 The suite's records say Fuse relaxes the acknowledgement rule for one game
 and name it as The New Zealand Story. I did not check Fuse's source for
