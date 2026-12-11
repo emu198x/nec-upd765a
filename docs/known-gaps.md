@@ -31,9 +31,15 @@ the µPD765, µPD765A and µPD765B, and nobody has listed where they differ.
 Issue [#1831](https://github.com/emu198x/emu198x/issues/1831) says later
 A/B differences must not be collapsed.
 
-One difference is on record: the A/B data sheet says READY polling starts
-after reset, while the older application note describes it as starting at
-Specify. The crate follows the A/B text.
+Two differences are on record. First, the A/B data sheet says a drive that
+is ready during reset causes an interrupt within 1.024 ms (printed 5-4),
+and its HTML transcription is recorded as saying polling starts after
+reset. The 1979 application note (printed p5) and the NEC APC System
+Reference Guide (printed A3-12) say polling starts once Specify has been
+sent. The crate follows the A/B text. Second, the A/B data sheet (printed
+5-7) says the µPD765A does not set OR for an overrun on the last byte of a
+sector, except in Read ID and Scan, while the µPD765B does; the crate does
+not model that difference.
 
 **To settle:** a side-by-side reading of the two data sheets, and
 identification of the part fitted to each machine.
@@ -78,9 +84,10 @@ but as guidance for the original part, not as an exact limit for the A
 revision at 4 MHz.
 
 **Unknown:** the real delay from the request to the overrun, for the part
-and clock in each machine. Whether the last byte of a sector is treated
-differently; the suite's records mention a reported exception for the final
-byte and leave it unverified.
+and clock in each machine. The A/B data sheet (printed 5-7) says the
+µPD765A does not set OR for an overrun on the last byte of a sector,
+except in Read ID and Scan; the µPD765B does. The crate sets OR on any
+byte, so it behaves like the µPD765B here.
 **Issue:** [#1831](https://github.com/emu198x/emu198x/issues/1831).
 
 ### Time from ID to first byte
@@ -119,7 +126,14 @@ sectors by call count.
 HLT delays only clocked searches, at 4 ms a unit, a figure taken from MAME.
 HUT is ignored. The head is never unloaded, so every clocked command that
 loads the head waits the full HLT, including one issued straight after
-another. Zero values of HLT and HUT have not been checked against a source.
+another.
+
+The 1978 data sheet (printed p16) gives HLT from 2 to 256 ms in 2 ms steps
+(`00` = 2 ms) and HUT from 0 to 240 ms in 16 ms steps (`00` = 0 ms), at
+8 MHz, with all intervals doubled at 4 MHz. So the data sheet's head load
+time at 4 MHz is (HLT + 1) × 4 ms, one step longer than the crate's, and
+HLT = 0 is not zero. The A/B data sheet (printed 5-13) gives HLT 2 to
+254 ms and HUT 16 to 240 ms.
 
 ### Seek and Recalibrate
 
@@ -147,7 +161,9 @@ crate's tests and code comments do not cite either.
 
 ### READY polling
 
-The 2.048 ms figure is the A/B data sheet's. All four units are sampled
+The 2.048 ms figure is recorded from the HTML transcription of the A/B data
+sheet, which I could not check; the A/B data sheet's own RESET text gives
+only 1.024 ms (printed 5-4). All four units are sampled
 together; the real part's order and timing within the period are not
 modelled. Whether a reset should produce a READY-change event for a ready
 drive, as the crate does, was left to be assessed apart from the
@@ -227,9 +243,14 @@ but the crate is the odd one out and I found no source for its choice.
 The test `crc_and_control_mark_at_eot_do_not_gain_en` holds the current
 behaviour. Found while writing this page; no issue is filed.
 
-**To pick up:** read the data sheet's Read Data section on the control
-mark, then decide whether `read_result` in `src/lib.rs` should leave ST0
-normal when CM is the only bit set.
+The 1978 data sheet's Read Data section (printed p12) says that on a
+deleted mark with SK = 0 the controller sets CM and ends the command after
+reading all the data in the sector. It gives ST0 bits 7 and 6 as 0 and 1
+for the ND, CRC and overrun endings in the same section, but gives no
+interrupt code for the CM ending.
+
+**To pick up:** decide whether `read_result` in `src/lib.rs` should leave
+ST0 normal when CM is the only bit set.
 
 ### N = 0 with DTL = 0
 
