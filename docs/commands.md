@@ -84,8 +84,12 @@ except Sense Interrupt Status until Sense Interrupt Status has been issued.
 A rejected command behaves as Invalid: one result byte, `80`. The pending
 seek status is kept.
 
-The chip: the 1978 data sheet (printed p16) and the A/B data sheet's Invalid
-section require Sense Interrupt Status after a seek interrupt. Fuse relaxes
+The chip: the 1978 data sheet (printed p16) requires Sense Interrupt Status
+after a seek interrupt, and the Invalid section of the HTML transcription
+of the A/B data sheet is recorded as saying the same; I could not check the
+transcription. The A/B data sheet itself says the controller will not
+accept a read or write command while any drive-busy bit is set (printed
+5-11). Fuse relaxes
 this rule and MAME accepts other commands; the crate does not follow them.
 Nobody has measured which the hardware does.
 
@@ -102,7 +106,7 @@ then accepts the next command. No interrupt is raised (the code does not
 raise one; no test checks it).
 
 The chip: the 1978 data sheet, printed pp9 and 16, gives an invalid command
-a one-byte ST0 result with interrupt code 10.
+a one-byte ST0 result with interrupt code 10 in binary: ST0 = `80`.
 
 Tested by
 `invalid_command_returns_one_status_byte_and_accepts_next_command`.
@@ -281,8 +285,9 @@ The chip:
   invalid command returns ST0 alone (1978 data sheet, printed p9).
 - Issuing Sense Interrupt Status resets the interrupt signal (1978 data
   sheet, printed p16).
-- The busy bits clear through Sense Interrupt Status (A/B data sheet, Seek
-  section).
+- The busy bits clear through Sense Interrupt Status. This is recorded
+  from the Seek section of the HTML transcription of the A/B data sheet,
+  which I could not check; neither held data sheet says it.
 - Neither data sheet describes Sense Interrupt Status with nothing pending.
   The crate treats it as Invalid, as Fuse and MAME do. Fuse's own comment
   cites a later Intel controller for this, not the µPD765A.
@@ -408,15 +413,18 @@ The chip:
 
 - The command's C is compared with the recorded ID, not the head position.
   WC reports a recorded C that differs; BC reports a recorded C of `FF`
-  that differs (1978 data sheet, printed pp11–12 and 17–18).
+  that differs (1978 data sheet, printed p18). The text on printed p12
+  speaks of matching the sector number only.
 - H is the head number recorded in the ID and HD is the head select. The
   command table says H equals HD in command words (printed p9), so a
   command where they differ is outside what the data sheet describes.
 - The data sheet's text speaks of matching the sector number. Fuse and MAME
   both compare all four ID bytes, and the crate does too.
-- A bad ID CRC ends Read Data before the data field (printed p12). DE
-  covers an ID or data CRC error; DD covers the data field only (printed
-  pp17–18).
+- The data sheet says the controller checks the CRC after reading the ID
+  and data fields, and that a CRC error sets DE and ends Read Data
+  (printed p12). It does not say whether the controller stops before the
+  data field; the crate stops there, as MAME does. DE covers an ID or data
+  CRC error (printed p17); DD covers the data field only (printed p18).
 - A missing data mark sets both MA and MD (A/B data sheet, printed 5-12).
   MAME also sets MA and MD and stops before any data. Fuse also stops
   before any data but sets only MD (from reading its source, not a run).
@@ -470,7 +478,7 @@ for example `44 04 00 C 01 01 N`, after side 0's data has been sent
 (`absent_recorded_side_fails_after_side_zero_payload_and_recovers`).
 
 The chip: with MT set, the controller continues from the last sector of
-side 0 to sector 1 of side 1 (A/B data sheet, printed 5-7).
+side 0 to sector 1 of side 1 (A/B data sheet, printed 5-13).
 
 ### Skipped sectors
 
@@ -833,8 +841,8 @@ ends the command with ST1 = `02`. Ejecting the disk ends it with ST0 =
 
 The chip: the command's N sets the data length, each supplied C, H, R and N
 is recorded as given, D fills every data field, and the result R is one
-more than the last (1978 data sheet, printed p14). NW and OR are defined on
-printed p17. The result after an abnormal end has no source; it is what the
+more than the last (1978 data sheet, printed p14). OR is defined on printed
+p17 and NW on printed p18. The result after an abnormal end has no source; it is what the
 crate does.
 
 ### Tests
@@ -917,8 +925,8 @@ at step 5 without the MT switch.
 
 The chip: the 1978 data sheet's Scan section and Table 4 (printed p15)
 define the comparison of each disk byte with the processor's byte and the
-SH and SN results. I have taken that from the crate's test header and the
-suite's records, not re-read the table.
+SH and SN results. Table 4 gives SN and SH for each scan's three outcomes,
+and matches the crate's conditions.
 
 Fuse stops after the first sector that satisfies the scan, as the crate
 does. MAME 0.289 carries on to EOT, reverses the two inequalities, reports

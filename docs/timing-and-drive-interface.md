@@ -28,13 +28,15 @@ and `read_requests_follow_absolute_disk_time_without_rounding_drift`.
 
 ## The controller clock is fixed at 4 MHz
 
-The data sheet gives its timings for an 8 MHz clock and says they double at
-4 MHz. The crate always uses the 4 MHz figures. It has no parameter for the
+The 1978 data sheet gives the Specify timers (step rate, head load and head
+unload) for an 8 MHz clock and says they double at 4 MHz (printed p16). The crate always uses the 4 MHz figures. It has no parameter for the
 controller's own clock, so a board that clocks the part at 8 MHz cannot be
 modelled without changing the crate.
 
-For the +3, the suite's records cite sheet 19 of Amstrad's service manual
-for the controller's clock path and note that MAME configures the +3's
+For the +3, the suite's records cite page 19 of Amstrad's service manual
+(the circuit diagram) for the controller's clock path. That page shows the
+controller's clock inputs, but no frequency is legible on the scan
+consulted. The records also note that MAME configures the +3's
 controller at 16 MHz ÷ 4. I have not confirmed the CPC's controller clock
 from a source.
 
@@ -43,13 +45,13 @@ from a source.
 | Interval | Value in the crate | Where the value comes from |
 |---|---|---|
 | Step interval | (16 − SRT) × 2 ms | 1978 data sheet, printed pp15–16: (16 − SRT) ms at 8 MHz, doubled at 4 MHz |
-| READY poll | 2.048 ms | A/B data sheet, polling section, at 4 MHz |
-| MFM byte time | 32 µs | 250 kbit/s MFM. The 1979 application note, printed p1, gives 16 µs and 32 µs as nominal interrupt spacings |
+| READY poll | 2.048 ms | The HTML transcription of the A/B data sheet, polling section, at 4 MHz; not checked |
+| MFM byte time | 32 µs | The crate's figure for 250 kbit/s MFM at a 4 MHz controller clock. At its 8 MHz clock the 1979 application note (printed p1) gives 16 µs between interrupts in MFM and 32 µs in FM |
 | FM byte time | 64 µs | Twice the MFM byte time |
 | Read: ID to first byte | 39 MFM or 19 FM byte times | The write figure below plus one byte. Applies to the first sector and to each sector a clocked search finds. Later sectors of an unclocked read start one byte time after the previous sector's last byte |
 | Write and Scan: ID to first byte | 38 MFM or 18 FM byte times | Fuse's count of gap, sync and mark bytes: 22 + 12 + 3 + 1 in MFM, 11 + 6 + 1 in FM |
 | Format: start to first ID byte | 162 MFM or 80 FM byte times | The crate's track layout; see [Format Track](commands.md#format-track-0d) |
-| Head load wait | HLT × 4 ms | MAME's Read ID timing. Used only for clocked searches |
+| Head load wait | HLT × 4 ms | MAME's Read ID timing. Used only for clocked searches. The 1978 data sheet gives (HLT + 1) × 2 ms at 8 MHz, so (HLT + 1) × 4 ms at 4 MHz; see [Known gaps](known-gaps.md#head-load-and-unload) |
 | Head unload | Not modelled | |
 | One revolution | 200 ms (300 rpm) | Fixed in the crate |
 | Track capacity | 6250 bytes MFM, 3125 FM | One revolution at the byte times above |
@@ -84,12 +86,14 @@ time, 32 µs in MFM, to take each byte.
 Writes, Scans and Formats give the host one byte time from each request to
 supply the byte.
 
-The chip: the 1978 data sheet (printed p12) gives service figures of 13 µs
-and 27 µs. The 1979 application note (printed p1) distinguishes 16 µs and
-32 µs nominal interrupt spacing from 13 µs and 29 µs worst case. The
-suite's records give the figures in that form; I have not re-read which
-density each belongs to. Both documents describe the original µPD765 at its
-documented clock. The crate does not use those figures as a cut-off; its
+The chip: the 1978 data sheet asks the processor to service each byte
+within 27 µs in FM and 13 µs in MFM when reading or scanning (printed pp12
+and 15), and within 31 µs and 15 µs when writing (printed p13). The 1979
+application note (printed p1) gives 32 µs (FM) and 16 µs (MFM) between
+interrupts normally, and 29 µs and 13 µs at worst. Neither states the
+clock beside these figures; both documents specify an 8 MHz clock and a
+500 kHz (FM) or 1 MHz (MFM) write clock (data sheet, printed pp1 and 3;
+application note, printed p3), so the figures belong to that clock. The crate does not use those figures as a cut-off; its
 one-byte-time window is an approximation. MAME's controller has a 16-byte
 buffer and Fuse uses a 400 ms timeout, so neither shows the real limit.
 
@@ -152,11 +156,14 @@ cylinder number.
   after power-on or reset.
 
 The chip: a READY change is one of the causes Sense Interrupt Status
-reports (1978 data sheet, printed p15). The A/B data sheet says polling
-starts after reset and samples each drive every 1.024 ms at 8 MHz or
-2.048 ms at 4 MHz. The suite's records note that the older application
-note describes polling as starting at Specify instead; the crate follows
-the A/B text.
+reports (1978 data sheet, printed p16). The A/B data sheet's RESET text
+says a drive that is ready during reset causes an interrupt within
+1.024 ms (printed 5-4). The per-drive interval of 1.024 ms at 8 MHz or
+2.048 ms at 4 MHz is recorded from the HTML transcription of the A/B data
+sheet, which I could not check. The 1979 application note (printed p5) and
+the NEC APC System Reference Guide (printed A3-12) say polling starts once
+Specify has been sent. The crate follows the A/B text and starts polling
+after reset.
 
 Tested by `both_ready_polarities_each_unit_and_unchanged_levels`,
 `all_units_drain_in_order_without_reasserting_acknowledged_irq`,
@@ -205,12 +212,24 @@ Track Zero, Write Protect and Fault it rests on the code alone.
 These facts are about the machine, recorded here because they shaped the
 inputs. Except where noted they come from the suite's decision record on
 Sense Drive Status inputs, which cites Amstrad's ZX Spectrum +3 Service
-Manual (sheets 12–14 and 19) and the 1979 application note (printed p15,
-figure 11).
+Manual (pages 12–14 and 19) and the 1979 application note (printed p15,
+figure 11). Page 19, the circuit diagram, shows the controller's Two Side
+and Write Protect pin fed from the inverted write-protect line, and its
+Fault and Track Zero pin fed through a gate. I did not read the decision
+record itself.
+
+The chip: figure 11 of the 1979 application note (printed p15) shows Sense
+Drive Status taking Fault, Write Protect and READY while the RW/SEEK line
+selects read/write mode, then Track Zero and Two Side after it switches to
+seek mode, each at least 2 µs apart. That is why a pin can carry Write
+Protect and Two Side, or Fault and Track Zero, in turn. The crate keeps
+them as separate inputs and does not model the sampling.
 
 - Only the first unit-select line reaches the drive selector. (From the
   crate's source comments, which cite Fuse's `specplus3_765_init` but no
-  hardware document.)
+  hardware document. On the scan of page 19 of the service manual the
+  second select pin appears unconnected, but the scan is too coarse to
+  cite.)
 - The controller's Two Side input is fed from the drive's write-protect
   line through an inverter, in both modes. So on a +3, Two Side in ST3
   follows write protection. zxsp does the same.
@@ -264,7 +283,8 @@ other unit's number. The head position is not limited by the number of
 tracks in the image.
 
 The chip: the controller keeps a present cylinder number for each of four
-drives (A/B data sheet, Seek section).
+drives, as recorded from the Seek section of the HTML transcription of the
+A/B data sheet, which I could not check.
 
 Fuse and MAME also keep four present cylinder numbers when drives alias,
 and Fuse keeps four seek records. MAME polls READY through the selected

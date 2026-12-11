@@ -74,7 +74,7 @@ names no outside source: it holds the crate's behaviour and nothing more.
 | `tests/format_success.rs` | Format records the supplied IDs and fills by the command's N: MFM N = 0 to 5, FM N = 0 to 4 and a nine-sector track, each in both transfer modes | 1978 data sheet, printed p14 |
 | `tests/host_clock.rs` | A step takes the same real time at two host clocks | The data sheet's interval, in a comment |
 | `tests/logical_pcn.rs` | Four present cylinder numbers, independent of the drive-select mask | None |
-| `tests/read_cylinder.rs` | C is matched against the recorded ID; ND, WC and BC | 1978 data sheet, printed pp11–12 and 17–18 |
+| `tests/read_cylinder.rs` | C is matched against the recorded ID; ND, WC and BC | 1978 data sheet, printed pp11–12 and 17–18 (the matching text is on p12 and the status bits on pp17–18; p11 says nothing about C) |
 | `tests/read_data_rotation.rs` | Clocked Read Data search | None |
 | `tests/read_dtl.rs` | DTL limits host bytes for N = 0 while the whole field is read | 1978 data sheet, printed p12; Fuse |
 | `tests/read_eot.rs` | Reaching EOT without terminal count gives EN and keeps the last R | 1978 data sheet, printed p13, as the case it does not cover; Fuse and MAME |
@@ -83,7 +83,7 @@ names no outside source: it holds the crate's behaviour and nothing more.
 | `tests/read_id_rotation.rs` | Clocked Read ID search, head load, two index passes, state restore | None |
 | `tests/read_id_signals.rs` | Read ID and READY, the result interrupt, the unclocked cursor | None |
 | `tests/read_media_change.rs` | A disk change ends a read without mixing disks | None; the header calls it the crate's policy |
-| `tests/read_multitrack.rs` | MT moves from side 0 to side 1, sector 1 | A/B data sheet, printed 5-7; MAME |
+| `tests/read_multitrack.rs` | MT moves from side 0 to side 1, sector 1 | A/B data sheet, printed 5-7; MAME. The MT text is on printed 5-13; 5-7 covers the A/B differences |
 | `tests/read_pacing.rs` | The byte clock, overrun, late reads | None |
 | `tests/read_progress.rs` | Status reported only for what has been read; ID CRC before data | None |
 | `tests/read_ready.rs` | The three read commands refuse to start when READY is false | None |
@@ -97,7 +97,7 @@ names no outside source: it holds the crate's behaviour and nothing more.
 | `tests/scan.rs` | The three scans, SH and SN, STP, MT, marks, errors | 1978 data sheet, printed p15 and Table 4 |
 | `tests/seek_readiness.rs` | Seek on a drive that is not ready | None; the header says it does not establish +3 wiring or step timing |
 | `tests/sense_interrupt.rs`, `tests/sis_busy.rs`, `tests/sis_interrupt.rs` | Sense Interrupt Status results, busy bits, the interrupt | None |
-| `tests/sis_ordering.rs` | Commands are refused until a seek is acknowledged | 1978 data sheet, printed p16; A/B data sheet, Invalid section |
+| `tests/sis_ordering.rs` | Commands are refused until a seek is acknowledged | 1978 data sheet, printed p16; A/B data sheet, Invalid section (that section exists only in the HTML transcription) |
 | `tests/specify_step_rate.rs` | SRT sets the step interval | None |
 | `tests/transfer_signals.rs` | Transfer mode, EXM, byte and result interrupts | NEC's processor interface and Specify sections |
 | `tests/two_side_inputs.rs` | Two Side, READY and Write Protect are separate inputs | None |

@@ -4,9 +4,10 @@ This page lists the status bits the crate sets, when it sets them, and how
 the interrupt output behaves. Byte values are hexadecimal. Source names are
 expanded in [Sources](sources.md).
 
-The bit names and positions below are the ones the crate's code and tests
-use. I have not re-checked each against the data sheets' status tables,
-which the suite's records say did not survive text extraction cleanly.
+The bit names and positions below match the status tables of the 1978 data
+sheet (printed pp17–18) and the A/B data sheet (printed 5-12 and 5-13).
+Where the data sheets give a bit a further meaning the crate does not
+model, the tables say so.
 
 ## Main status register
 
@@ -41,9 +42,12 @@ drive-select mask. A unit's bit is set while it is seeking and stays set
 after the seek completes, until the host reads the ST0 byte of the Sense
 Interrupt Status that reports it. A READY change does not set a busy bit.
 
-The chip: the busy bits clear through Sense Interrupt Status (A/B data
-sheet, Seek section). EXM is set only during execution in non-DMA mode (A/B
-data sheet, printed 5-11).
+The chip: the busy bits clear through Sense Interrupt Status, as recorded
+from the Seek section of the HTML transcription of the A/B data sheet,
+which I could not check. EXM is set only during execution in non-DMA mode
+(A/B data sheet, printed 5-11). The 1978 data sheet (printed p7) instead
+calls bit `20` NDM, set whenever the controller is in non-DMA mode. Both
+data sheets describe bit `10` (CB) as a read or write command in process.
 
 Tested by `initial_state`, `write_data_enters_host_to_controller_execution`,
 `completed_seek_busy_clears_on_st0_before_pcn`,
@@ -56,8 +60,8 @@ Tested by `initial_state`, `write_data_enters_host_to_controller_execution`,
 |---|---|---|
 | `C0` | Interrupt code | See below |
 | `20` | SE, seek end | A Seek or Recalibrate finished, whether or not it succeeded |
-| `10` | EC, equipment check | Recalibrate took 77 steps without Track Zero |
-| `08` | NR, not ready | The drive was not ready; Read Track, Write, Scan or Format found no disk mounted; or the disk was changed during a command |
+| `10` | EC, equipment check | Recalibrate took 77 steps without Track Zero. The data sheets also set it on a Fault signal, which the crate does not model |
+| `08` | NR, not ready | The drive was not ready; Read Track, Write, Scan or Format found no disk mounted; or the disk was changed during a command. The data sheets also set it for a read or write to side 1 of a single-sided drive, which the crate does not model |
 | `04` | HD | The head: copied from the command and set when MT moves to side 1. Recalibrate never sets it, and a multi-track write that reaches EOT on side 1 clears it |
 | `03` | Unit | Copied from the command, before the drive-select mask |
 
@@ -81,7 +85,10 @@ something a source states outright:
 - Read Track always reports `40`, even when it reads every sector cleanly.
   MAME does the same; Fuse reports normal termination.
 - A disk change during a command reports `48`. This is the crate's policy
-  for a host action, not a model of a READY transition.
+  for a host action, not a model of a READY transition. Both data sheets
+  define code `C0` in ST0 as abnormal termination because READY changed
+  during the command (1978 data sheet, printed p17; A/B data sheet,
+  printed 5-12).
 
 ## ST1
 
@@ -123,8 +130,8 @@ when the read succeeds. See
 
 The chip: WC goes with ND and means the recorded C differs from the one
 asked for; BC also requires the recorded C to be `FF` (1978 data sheet,
-printed pp17–18). DE covers an ID or data CRC error; DD covers the data
-field only (printed pp17–18). A missing data mark sets both MA and MD (A/B
+printed p18). DE covers an ID or data CRC error (printed p17); DD covers
+the data field only (printed p18). A missing data mark sets both MA and MD (A/B
 data sheet, printed 5-12).
 
 ## ST3
