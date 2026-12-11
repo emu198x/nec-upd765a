@@ -63,6 +63,8 @@ fn physical_and_logical_position_change_one_step_at_each_rational_boundary() {
     assert_eq!(sis(&mut f), [0x20, 0]);
 }
 
+// NEC December 1978 data sheet printed pp16-17; NEC uPD765A/B data sheet
+// p.5-12: Recalibrate stops after 77 step pulses without Track 0.
 #[test]
 fn recalibrate_checks_t0_before_steps_and_terminates_after_seventy_seven() {
     let mut f = prepared();
@@ -218,6 +220,8 @@ fn asynchronous_seek_completion_cannot_change_an_overlapping_read_result() {
     );
 }
 
+// NEC December 1978 data sheet printed pp16-17; NEC uPD765A/B data sheet
+// p.5-12: Recalibrate stops after 77 step pulses without Track 0.
 #[test]
 fn no_track_zero_search_emits_exactly_seventy_seven_physical_steps() {
     let mut f = prepared();

@@ -1,4 +1,4 @@
-//! NEC µPD765 December 1978, printed pp11–12 and 17–18: command C is
+//! NEC µPD765 December 1978, printed pp17–18: command C is
 //! compared with the recorded ID, not physical position. ND/WC report a
 //! mismatching cylinder; BC additionally reports a mismatching recorded FF.
 //! These sector-image tests do not establish failed CHRN or search timing.
