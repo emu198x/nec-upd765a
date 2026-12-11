@@ -90,6 +90,18 @@ search timing, DMA bus transfers, and values the sources dispute.
 
 No test here compares the crate with a recording from a real controller.
 
+## Behaviour reference
+
+[`docs/`](https://github.com/emu198x/nec-upd765a/tree/main/docs) describes
+how the controller behaves and what the crate implements, command by
+command: [commands](https://github.com/emu198x/nec-upd765a/blob/main/docs/commands.md),
+[status registers and interrupts](https://github.com/emu198x/nec-upd765a/blob/main/docs/status-and-interrupts.md),
+[timing and the drive interface](https://github.com/emu198x/nec-upd765a/blob/main/docs/timing-and-drive-interface.md),
+the [disk model](https://github.com/emu198x/nec-upd765a/blob/main/docs/disk-model.md),
+[known gaps](https://github.com/emu198x/nec-upd765a/blob/main/docs/known-gaps.md)
+and [verification](https://github.com/emu198x/nec-upd765a/blob/main/docs/verification.md).
+Start at the [overview](https://github.com/emu198x/nec-upd765a/blob/main/docs/README.md).
+
 ## Known accuracy bugs
 
 Every Emu198x chip shares one issue tracker, in the
