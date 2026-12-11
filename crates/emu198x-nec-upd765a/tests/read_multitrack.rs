@@ -1,4 +1,4 @@
-//! NEC A/B printed 5-7 MT definition: side 0 EOT continues at sector 1
+//! NEC A/B printed 5-13 MT definition: side 0 EOT continues at sector 1
 //! on side 1. Source precedent: MAME upd765.cpp SECTOR_READ.
 mod common;
 use emu198x_nec_upd765a::{DiskImage, DiskSector, DiskTrack, Upd765a};

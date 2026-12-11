@@ -177,8 +177,8 @@ pub struct Upd765a {
     /// `SenseInterruptStatus` calls. The handler walks the drives in
     /// order and returns the first pending interrupt's ST0 + PCN; once
     /// every drive's seek-pending bit is cleared, subsequent calls
-    /// return `ST0 = 0x80` (Invalid Command) per the µPD765A datasheet,
-    /// which is how the BIOS knows the queue is drained.
+    /// return `ST0 = 0x80` (Invalid Command), which this model assumes is
+    /// how the BIOS knows the queue is drained.
     seek_pending: [Option<u8>; 4],
 
     /// Active per-logical-unit motion; physical drives may be aliased.
@@ -1292,8 +1292,8 @@ impl Upd765a {
                 self.read_result();
                 return false;
             };
-            // NEC December 1978 pp12/17; MAME read_data_continue rejects
-            // header CRC before the data-field FIFO. DE without DD is the
+            // Not stated in the data sheet; this follows MAME read_data_continue,
+            // which rejects header CRC before the data-field FIFO. DE without DD is the
             // represented ID error: it precedes DAM, including any SK choice.
             // Read Track continues past it; DD-set metadata remains a data
             // error and cannot tell us that the ID was independently corrupt.
@@ -1421,7 +1421,7 @@ impl Upd765a {
         }
     }
 
-    // NEC A/B printed 5-7 MT definition; MAME SECTOR_READ switches to
+    // NEC A/B printed 5-13 MT definition; MAME SECTOR_READ switches to
     // side 1, sector 1 after side-0 EOT. Reuse the selected physical HD and
     // recorded H fields independently of the current physical cylinder.
     fn advance_read_sector(&mut self) -> bool {
@@ -1591,7 +1591,7 @@ impl Upd765a {
         }
     }
 
-    // NEC December 1978 datasheet p.13; Fuse 1.7.0 start_write_data /
+    // NEC Application Note 8 (1979) printed p.1; Fuse 1.7.0 start_write_data /
     // upd_fdc_write_data. A 4 MHz FDC at 250 kbit/s MFM moves one byte
     // every 32 us, converted to host ticks. Round up to avoid early
     // deadlines.
