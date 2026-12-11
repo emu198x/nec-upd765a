@@ -116,6 +116,18 @@ Their headers, and a comment in `tests/scan.rs`, point at
 repository, not this one. The results they refer to are now on the
 [Reference comparisons](reference-comparisons.md) page.
 
+## Where the working records are
+
+These pages replace 83 dated plans and two decision records that were
+written in `emu198x/emu198x` while this controller was hardened for the
+Spectrum +3, together with about 495 evidence files beside them: run logs,
+JSON captures, comparison harnesses and the scripts that produced them.
+They are no longer in that repository's working tree. They remain in its
+history; commit
+[`34d55e0`](https://github.com/emu198x/emu198x/tree/34d55e09d523fb898703e36178ce0b9a70a1242c/docs/plans)
+is the last one that holds all of them, under `docs/plans/`. Look there for
+the raw output behind a table on these pages.
+
 ## Behaviour with no test in this repository
 
 These are implemented in `src/lib.rs` and have no test here. The suite's
