@@ -46,7 +46,7 @@ from a source.
 | READY poll | 2.048 ms | A/B data sheet, polling section, at 4 MHz |
 | MFM byte time | 32 µs | 250 kbit/s MFM. The 1979 application note, printed p1, gives 16 µs and 32 µs as nominal interrupt spacings |
 | FM byte time | 64 µs | Twice the MFM byte time |
-| Read: ID to first byte | 39 MFM or 19 FM byte times | The write figure below plus one byte |
+| Read: ID to first byte | 39 MFM or 19 FM byte times | The write figure below plus one byte. Applies to the first sector and to each sector a clocked search finds. Later sectors of an unclocked read start one byte time after the previous sector's last byte |
 | Write and Scan: ID to first byte | 38 MFM or 18 FM byte times | Fuse's count of gap, sync and mark bytes: 22 + 12 + 3 + 1 in MFM, 11 + 6 + 1 in FM |
 | Format: start to first ID byte | 162 MFM or 80 FM byte times | The crate's track layout; see [Format Track](commands.md#format-track-0d) |
 | Head load wait | HLT × 4 ms | MAME's Read ID timing. Used only for clocked searches |
@@ -58,7 +58,10 @@ from a source.
 
 SRT is the top four bits of Specify's second byte. A new or reset
 controller holds SRT = 0, which gives 32 ms a step. That default is the
-crate's own; the power-on value is not established.
+crate's own. No power-on value is established, and the A/B data sheet says
+a reset leaves SRT unchanged (printed 5-4), so the crate's reset differs
+from the data sheet. See
+[Known gaps](known-gaps.md#power-on-and-reset-values).
 
 A seek of n cylinders takes n step intervals from the command's last byte
 to its interrupt: the first step is immediate, and completion comes one
@@ -104,15 +107,20 @@ supplied with `set_read_id_motor`. For that drive:
   no real angular positions.
 
 Three searches use it: Read ID, MFM Read Data, and the first sector of an
-MFM Write Data with opcode byte exactly `45`. Each waits for the head load
-time, then for the wanted ID, and gives up when the index has passed
-twice. Everything else selects its sector at once.
+MFM Write Data with opcode byte exactly `45`. Each needs N no greater than
+7, and the write also needs a disk and no write protection; otherwise the
+crate takes the unclocked path. Each waits for the head load time, then for
+the wanted ID, and gives up when the index has passed twice. Later sectors
+of a Read Data on the same side search again but skip the head load wait.
+Everything else selects its sector at once.
 
 The crate does not model motor spin-up time. A search on a drive whose
 motor level is false waits without limit until the motor starts, READY
-drops or the disk is ejected.
+drops, the disk is changed or the controller is reset. A Write Data search
+also ends if Write Protect is asserted.
 
-The spindle state is saved apart from the rest of the controller. A host
+The spindle state, the programmed head load time and any search in
+progress are saved apart from the rest of the controller. A host
 that uses clocked searches must save `read_id_timing()` beside the
 controller and give it back with `restore_read_id_timing()`, which refuses
 a state that does not fit the controller's.
@@ -176,7 +184,9 @@ multiplexes, or when in a cycle it samples them.
 Points to know:
 
 - **READY does not depend on a disk** once the host has set it. With READY
-  true and no disk, a read finds no ID instead of reporting not ready.
+  true and no disk, Read Data, Read Deleted Data and Read ID find no ID
+  instead of reporting not ready. Read Track, Write Data, Scan and Format
+  Track still report not ready (ST0 `48`) when no disk is mounted.
 - **READY is not sampled by every command.** See
   [Known gaps](known-gaps.md#ready-is-not-sampled-by-every-command).
 - **Write Protect can only add protection.** Asserting it blocks writes to
@@ -185,7 +195,10 @@ Points to know:
   head 1, and a single-sided image does not clear it.
 - **Fault does nothing else.** The crate has no fault reset.
 
-All of these levels survive `reset()` and a disk change.
+All of these levels survive `reset()` and a disk change. Tests pin this
+for Two Side, and for READY across a reset
+(`reset_discards_pending_records_but_preserves_external_levels`); for
+Track Zero, Write Protect and Fault it rests on the code alone.
 
 ### What the +3 wires
 
@@ -196,10 +209,11 @@ Manual (sheets 12–14 and 19) and the 1979 application note (printed p15,
 figure 11).
 
 - Only the first unit-select line reaches the drive selector. (From the
-  crate's source comments, which give no document for it.)
+  crate's source comments, which cite Fuse's `specplus3_765_init` but no
+  hardware document.)
 - The controller's Two Side input is fed from the drive's write-protect
   line through an inverter, in both modes. So on a +3, Two Side in ST3
-  follows write protection.
+  follows write protection. zxsp does the same.
 - Fault is suppressed by the board's gating of the fault and track-zero
   lines.
 - The +3 adapter supplies READY as the motor bit ANDed with a disk being
@@ -251,6 +265,10 @@ tracks in the image.
 
 The chip: the controller keeps a present cylinder number for each of four
 drives (A/B data sheet, Seek section).
+
+Fuse and MAME also keep four present cylinder numbers when drives alias,
+and Fuse keeps four seek records. MAME polls READY through the selected
+drive, so it is no guide to how aliased READY lines should behave.
 
 Tested by `alias_pcns_and_pending_statuses_are_independent`,
 `alias_seek_steps_from_its_own_pcn_to_physical_track_eight`,

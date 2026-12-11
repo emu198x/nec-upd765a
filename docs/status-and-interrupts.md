@@ -57,8 +57,8 @@ Tested by `initial_state`, `write_data_enters_host_to_controller_execution`,
 | `C0` | Interrupt code | See below |
 | `20` | SE, seek end | A Seek or Recalibrate finished, whether or not it succeeded |
 | `10` | EC, equipment check | Recalibrate took 77 steps without Track Zero |
-| `08` | NR, not ready | The drive was not ready, or the disk was removed, during a command |
-| `04` | HD | The head: copied from the command, and set when MT moves to side 1 |
+| `08` | NR, not ready | The drive was not ready; Read Track, Write, Scan or Format found no disk mounted; or the disk was changed during a command |
+| `04` | HD | The head: copied from the command and set when MT moves to side 1. Recalibrate never sets it, and a multi-track write that reaches EOT on side 1 clears it |
 | `03` | Unit | Copied from the command, before the drive-select mask |
 
 Interrupt codes:
@@ -73,8 +73,10 @@ Interrupt codes:
 Three uses of abnormal termination are the crate's reading rather than
 something a source states outright:
 
-- A clean multi-sector read or write that reaches EOT reports `40` with EN,
-  because the crate has no terminal count. See
+- A clean read or write that reaches EOT reports `40` with EN, because the
+  crate has no terminal count. The exception is a read with SK set whose
+  last sectors are skipped after data was read: it ends with `00` and no
+  EN. See
   [Commands](commands.md#no-terminal-count).
 - Read Track always reports `40`, even when it reads every sector cleanly.
   MAME does the same; Fuse reports normal termination.
@@ -88,13 +90,15 @@ something a source states outright:
 | `80` | EN, end of cylinder | A read or write reached EOT with no other status set; Read Track read EOT sectors; Scan ran out of sectors |
 | `20` | DE, data error | A CRC error in the ID or data field, from the sector's recorded status |
 | `10` | OR, overrun | The host missed a byte |
-| `04` | ND, no data | No matching sector; Read ID found an ID with a CRC error or found none; Read Track met a sector whose ID differs from the command's; a parameter the crate cannot handle |
+| `04` | ND, no data | No matching sector; Read ID found an ID with a CRC error or found none; Read Track met a sector whose ID differs from the command's; Write met a sector whose stored length is not 128 × 2^N; a parameter the crate cannot handle |
 | `02` | NW, not writable | Write or Format on a write-protected disk |
-| `01` | MA, missing address mark | Read ID found no ID; a sector has no data mark; Read Track on an empty or absent track |
+| `01` | MA, missing address mark | Read ID found no ID; a sector has no data mark; Scan met a sector whose stored data is short or whose recorded ST1 has MA; a clocked Read Data searched an empty track; Read Track on an empty or absent track, or with EOT = 0 or N greater than 7 |
 
 Bit `40` and bit `08` are never set by the crate, except that a sector's
-recorded ST1 is ORed into the result when a read finishes that sector, so
-any bit a disk image records there can appear.
+recorded ST1 is ORed into the result when a read finishes that sector, or
+copied when Scan compares it. So any bit a disk image records there can
+appear. The same goes for the recorded ST2, so a recorded WC or BC can
+appear on a read that succeeds.
 
 ## ST2
 
@@ -104,11 +108,13 @@ any bit a disk image records there can appear.
 | `20` | DD, data error in data field | From the sector's recorded status, once its data has been read |
 | `10` | WC, wrong cylinder | With ND: a sector on the track records a C that differs from the command's |
 | `08` | SH, scan equal hit | Scan: every byte of the sector equalled the host's |
-| `04` | SN, scan not satisfied | Scan: a byte broke the condition |
+| `04` | SN, scan not satisfied | Scan: a byte broke the condition, or skipping deleted sectors took it past EOT |
 | `02` | BC, bad cylinder | With WC: the differing recorded C is `FF` |
-| `01` | MD, missing data mark | A sector has no data mark |
+| `01` | MD, missing data mark | A sector has no data mark; for Scan, also stored data shorter than the sector or a recorded ST1 MA |
 
-The crate decides WC and BC by looking at every sector on the track. A
+For reads and Scan, the crate decides WC and BC by looking at every sector
+on the track. Write Data looks only at the first sector whose recorded R
+matches the command's. A
 real controller sets them as IDs pass the head during the search. On a
 track where a wrong-cylinder ID comes before the matching one, Fuse and
 MAME disagree about whether BC stays set; the crate reports neither bit
@@ -172,15 +178,19 @@ it.
 | The host issues Sense Interrupt Status | At once, even if other units have status waiting |
 
 Reading the main status register never lowers it. Reading the one-byte
-result of Invalid or Sense Drive Status does not lower it either, so a seek
-interrupt stays up through those.
+result of Invalid or Sense Drive Status does not lower it either. While a
+seek is unacknowledged, every command except Sense Interrupt Status is
+refused as Invalid, so a seek interrupt stays up through those refusals.
 
-The last byte of a transfer both lowers the byte interrupt and raises the
-result interrupt. The crate lowers first, so the output ends high.
+In a read, taking the last byte both lowers the byte interrupt and raises
+the result interrupt. The crate lowers first, so the output ends high. In a
+write, Scan or Format, the last byte lowers the output and the result
+raises it again one byte time later.
 
-A READY change that is queued while a transfer is running is kept in its
-pending slot. Byte acknowledgements lower the output but do not discard the
-queued status; Sense Interrupt Status still reports it afterwards.
+Polling does not run during a transfer, so a READY change is queued before
+one starts. It stays in its pending slot while the transfer runs. Byte
+acknowledgements lower the output but do not discard it; Sense Interrupt
+Status still reports it afterwards.
 
 The chip:
 
@@ -222,7 +232,8 @@ on.
 
 A new or reset controller is in non-DMA mode. That is the crate's default,
 not an established power-on value. NEC's reset text does not settle it;
-Fuse defaults to non-DMA and MAME keeps the last Specify.
+it says only that a reset leaves SRT, HUT and HLT unchanged (A/B data
+sheet, printed 5-4). Fuse defaults to non-DMA and MAME keeps the last Specify.
 
 The chip: ND selects non-DMA or DMA mode; in DMA mode execution uses the
 request and acknowledge lines instead of a byte interrupt (1978 data sheet,

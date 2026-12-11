@@ -68,7 +68,7 @@ names no outside source: it holds the crate's behaviour and nothing more.
 | File | What it holds | Source it cites |
 |---|---|---|
 | `src/lib.rs` unit tests | Command entry, Format, Write Data, protection, export, weak sectors, Sense Drive Status, the drive-select mask | None in the tests; comments in the code cite data sheet pages |
-| `src/motion_tests.rs` | One step per interval, the 77-step Recalibrate limit, aliased units, reprogramming SRT mid-seek, reset during a seek | None |
+| `src/motion_tests.rs` | One step per interval, the 77-step Recalibrate limit, aliased units, reprogramming SRT mid-seek, reset during a seek | None. The 77-step limit is on printed p16 of the 1978 data sheet |
 | `src/dsk.rs` unit tests | DSK and extended DSK parsing and encoding | None |
 | `tests/format_ready.rs` | Format refuses to start when READY is false | None |
 | `tests/format_success.rs` | Format records the supplied IDs and fills by the command's N: MFM N = 0 to 5, FM N = 0 to 4 and a nine-sector track, each in both transfer modes | 1978 data sheet, printed p14 |

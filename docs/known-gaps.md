@@ -41,8 +41,17 @@ identification of the part fitted to each machine.
 ### Power-on and reset values
 
 A new or reset controller holds step rate 0, head load time 0 and non-DMA
-mode. These are defaults of the crate. None is an established hardware
-value. Hosts should issue Specify first.
+mode. These are defaults of the crate. No power-on value is established.
+
+A reset is different. The A/B data sheet says a reset does not affect SRT,
+HUT or HLT (printed 5-4), so a real part keeps its programmed step rate
+and head load time where the crate clears them. The data sheet does not
+say what a reset does to the transfer mode. Whether a real part keeps its
+present cylinder numbers across a reset has not been checked. Hosts should
+issue Specify after power-on and after every reset.
+
+**To pick up:** keep SRT and HLT across `reset()` in `src/lib.rs`, or
+record why the crate departs from the data sheet.
 
 ### No terminal count, no DMA signals
 
@@ -122,17 +131,19 @@ between them.
 Also unverified: when READY is sampled relative to a step; what happens
 when two aliased units step one head at the same moment; step pulse width
 and settling time. A seek to the current cylinder completes at once in the
-crate and in Fuse; MAME showed 10 µs.
+crate and in Fuse; MAME showed 10 µs. No reference run timed Recalibrate;
+its schedule copies Seek's.
 
 **Issue:** [#1970](https://github.com/emu198x/emu198x/issues/1970).
 
 ### The 77-step limit
 
-Recalibrate gives up after 77 steps. I found no citation for that number
-in the crate or the suite's records.
+Recalibrate gives up after 77 steps. The 1978 data sheet gives that limit
+(printed p16) and the A/B data sheet repeats it (printed 5-12), but the
+crate's tests and code comments do not cite either.
 
-**To pick up:** find the page in the data sheet and add it to the test
-header of `recalibrate_checks_t0_before_steps_and_terminates_after_seventy_seven`.
+**To pick up:** add the page to the test header of
+`recalibrate_checks_t0_before_steps_and_terminates_after_seventy_seven`.
 
 ### READY polling
 
@@ -166,12 +177,20 @@ drops.
 `start_scan_sector` in `src/lib.rs`, with tests like those in
 `tests/read_ready.rs`.
 
+### Commands before a seek is acknowledged
+
+The crate refuses every command except Sense Interrupt Status until a
+completed seek is acknowledged. Fuse relaxes that rule, and the suite's
+records say it does so for The New Zealand Story. So the strict rule may
+break that game, or other software, on a +3. Nobody has checked.
+
 ### Losing READY during Format Track
 
 A Format Track refuses to start when READY is false. If READY drops after
 it starts, the crate carries on. The A/B data sheet's table of READY
 changes does not say when Format samples the line. MAME samples at the
-start only.
+start only. One candidate behaviour is an immediate `C8` result (READY
+changed, not ready); no source decides it.
 
 **Issue:** [#1962](https://github.com/emu198x/emu198x/issues/1962).
 
@@ -179,8 +198,10 @@ start only.
 
 With SK set and every sector up to EOT carrying the wrong data mark, the
 crate returns no data and `40 04 00 C H R N` with R as in the command. The
-data sheet describes skipping but does not give this final status. Four
-emulators give four answers; see
+data sheet describes skipping but does not give this final status. Its
+Scan text on CM and STP, and its Table 2, cover other cases and do not give
+this result either. The four emulators give four different combinations of
+data and status; see
 [Reference comparisons](reference-comparisons.md#read-data-when-every-sector-is-skipped).
 
 Related: when sectors were read and the last ones are skipped, the crate
@@ -188,7 +209,9 @@ ends normally with R one past the last. That too is a kept convention with
 no source.
 
 **To settle:** a trace from an identified part that really suppresses the
-data, with controls for SK clear and for a matching mark.
+data, with controls for SK clear and for a matching mark. A search of
+published sources in October 2026 found no such trace. That does not show
+none exists.
 **Issue:** [#1949](https://github.com/emu198x/emu198x/issues/1949).
 
 ### Control mark and abnormal termination
@@ -211,18 +234,30 @@ normal when CM is the only bit set.
 ### N = 0 with DTL = 0
 
 The crate offers all 128 bytes. Fuse and MAME also transfer 128, but
-neither is evidence: MAME ignores DTL altogether, and Fuse reaches 128 by
-an off-by-one in its length test. The data sheets define DTL without
-saying what 0 means. An older NEC text reproduced in the NEC APC System
-Reference Guide excludes MFM operation with 128-byte sectors, which may
-make the case moot on some parts; that has not been carried over to the A
-revision.
+neither is evidence: MAME ignores DTL altogether, and Fuse tests its length
+after adding one to the count, so a length of 0 never matches and the read
+runs to the end of the field. The data sheets define DTL without saying
+what 0 means (1978 data sheet, printed p12; A/B data sheet, printed 5-13).
+The NEC text reproduced in the NEC APC System Reference Guide (printed
+A3-15) says the controller cannot read, write or format 128-byte sectors in
+MFM, which may make the case moot on some parts. The Fuse and MAME runs
+were MFM. The crate does not assume this restriction applies to the
+µPD765A in the +3 or to other parts.
+
+The crate times an N = 0 field in MFM like any other. Its tests check that
+cadence only; they do not show that a real part accepts MFM with N = 0.
+
+Kevin Thacker's CPC test suite and the comments in his Arnold source report
+a different rule on his own machine: with N = 0, an even DTL gave 0x50
+bytes and an odd one 0x28. His notes call the results inconsistent, and
+the test formatted a 512-byte field under an N = 0 ID, so it does not
+settle the clean 128-byte case.
 
 Write Data with N = 0 and DTL = 0 is refused with ND, which is not
 consistent with the read side.
 
 **To settle:** a manufacturer's statement, or a measurement on an
-identified part with a valid N = 0 disk.
+identified part with a valid N = 0 disk, with nonzero DTL controls.
 **Issue:** [#1947](https://github.com/emu198x/emu198x/issues/1947).
 
 ### Result C, H and R when a write ends at EOT
@@ -308,8 +343,9 @@ ID succeeds. Found by reading the code.
 Format commits whole sectors. Not modelled: a partly written ID, what
 survives of the old track after an interrupted format, the index pulse that
 starts a real format, and anything about a layout too long for the track
-beyond refusing it. The result C, H, R and N after an abnormal end has no
-source. Fault is not consulted.
+beyond refusing it, and when the real part samples write protect during a
+format. The result C, H, R and N after an abnormal end has no source.
+Fault is not consulted.
 
 ## Drive status lines
 
@@ -318,7 +354,9 @@ part shares between read/write and seek modes, or when it samples them.
 
 **Unknown for the +3:** what the shared write-protect and two-side line
 reads with no disk in the internal drive; whether an external drive B with
-no disk can be told from no drive at all.
+no disk can be told from no drive at all. Also open: when the part samples
+these lines, and whether the mapping holds on every board revision. The
+wiring was read from the circuit diagram, not measured.
 **Issue:** [#1876](https://github.com/emu198x/emu198x/issues/1876).
 
 ## Disk model
