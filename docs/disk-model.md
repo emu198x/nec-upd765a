@@ -93,26 +93,24 @@ treated as copies. The read uses the first 128 × 2^N bytes.
 ### Generated variation
 
 If a sector has a data CRC error recorded and holds a single copy, the
-first read returns the stored bytes. Later consecutive reads change some of
-them:
+first read returns the stored bytes. Every later consecutive read flips a
+few scattered bits, chosen by a generator seeded from the re-read count:
 
-- On the second read, each byte at an offset that is a multiple of 29 and
-  below 64 is XORed with its own offset. That is offsets 0, 29 and 58, and
-  XOR with 0 leaves offset 0 unchanged.
-- From the third read on, every byte at a multiple of 29 through the whole
-  sector is XORed with the low eight bits of its offset.
+- Each re-read differs from the stored bytes and from the read before it, in
+  the first 64 bytes and again in the rest of the sector.
+- The same count always gives the same bytes, so saved states replay exactly.
+- A sector that claims to be longer than a track can hold is left alone. Its
+  checksum can only fail, and its bytes are often the program itself.
 
-The recipe is copied from Fuse 1.7.0. It is deterministic so that saved
-states replay exactly.
+The pattern is ours, in `src/weak.rs`.
 
 **This is the weakest claim in the crate.** A real controller reading a
-marginal sector does not produce this pattern; it produces whatever the
-read electronics resolve that time. The recipe exists because most
-available +3 disk images hold one copy of each weak sector, so the varying
-data is lost, and loaders that check for variation would otherwise fail.
+marginal sector returns whatever the read electronics resolve that time, and
+we have no measurement of that. The pattern exists because most available +3
+disk images hold one copy of each weak sector, so the varying data is lost,
+and loaders that check for variation would otherwise fail.
 The suite's decision record names the Speedlock loaders as the case that
-prompted it. It was chosen because it satisfies those loaders in another
-emulator, not because it was measured.
+prompted it.
 
 The suite's decision record sets limits on this model that still bind the
 crate:
