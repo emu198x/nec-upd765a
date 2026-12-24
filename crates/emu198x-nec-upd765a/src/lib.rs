@@ -19,6 +19,7 @@
 pub mod dsk;
 
 mod read_id;
+mod weak;
 pub use read_id::ReadIdTiming;
 
 /// A floppy sector parsed from a disk image.
@@ -213,17 +214,15 @@ pub struct Upd765a {
 
     /// Last sector successfully read via `ReadData` / `ReadDeletedData`,
     /// keyed by `(drive, track, head, sector_id)`. Used to detect
-    /// consecutive re-reads of the same sector and drive the marginal-
-    /// encoding model on sectors whose recorded ST1.DE / ST2.DD flags
-    /// the medium is marginal. See `knowledge/decisions/marginal-encoding-model.md`.
+    /// consecutive re-reads of the same sector, so a weakly recorded one can
+    /// read differently each time. See [`weak`].
     #[serde(default)]
     reread_key: Option<(usize, u8, u8, u8)>,
 
     /// Number of consecutive re-reads of `reread_key` after the first.
     /// Zero on the first read of a sector; increments by one each time
     /// the same sector is read again with no intervening read of a
-    /// different sector. Used as the variation parameter in the
-    /// marginal-encoding model.
+    /// different sector. Chooses the variation in [`weak`].
     #[serde(default)]
     reread_count: u32,
 
@@ -320,41 +319,15 @@ fn fmt_bytes(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-/// Sector-data variation modelling marginal magnetic encoding.
+/// Whether a data field of size code `n` fits on one track.
 ///
-/// Applied to bytes coming off a sector whose recorded `ST1.DE` or
-/// `ST2.DD` is set — the dumper observed the real µPD765A's read
-/// amplifier failing to resolve the flux transitions cleanly on this
-/// sector, which is what makes Speedlock-class protections detectable.
-/// On real hardware the same sector returns different bytes each read
-/// because the analog front-end's hysteresis flips on noise. We model
-/// that physics with a deterministic per-re-read variation so save-
-/// states round-trip and tests stay reproducible.
-///
-/// The recipe is taken verbatim from FUSE `peripherals/disk/upd_fdc.c`
-/// (lines 1001-1010 in fuse-1.7.0), the closest-to-canonical reference
-/// for what byte variation satisfies the relevant protection checks
-/// across the Speedlock catalogue. See
-/// `knowledge/decisions/marginal-encoding-model.md` for the rationale.
-///
-/// `count` is the re-read counter (zero on first read; this function
-/// is a no-op then). Variation is applied to bytes at offsets that are
-/// multiples of 29, scoped to the first 64 bytes unless `count >= 2`,
-/// in which case the whole sector is mangled.
-fn apply_marginal_variation(buf: &mut [u8], count: u32) {
-    if count == 0 {
-        return;
-    }
-    let aggressive = count >= 2;
-    for (i, byte) in buf.iter_mut().enumerate() {
-        if i % 29 != 0 {
-            continue;
-        }
-        if !aggressive && i >= 64 {
-            break;
-        }
-        *byte ^= (i & 0xFF) as u8;
-    }
+/// Copy protections also use size code 6, which claims 8,192 bytes. A track
+/// holds about 6,250: a fifth of a second at 250 kbit/s. The controller runs
+/// past the index hole and reads the track's own start as the end of the
+/// field, so the CRC always fails. The bytes are recorded normally and read
+/// the same every time, so a data error there doesn't mean a weak recording.
+const fn fits_on_a_track(n: u8) -> bool {
+    n < 6
 }
 
 impl Upd765a {
@@ -1382,8 +1355,8 @@ impl Upd765a {
                 self.reread_count = 0;
             }
             // Extended DSK Rev5 stores complete versions as integral
-            // multiples of the nominal field length. The accepted marginal-
-            // encoding model prefers these verbatim, rotating with the
+            // multiples of the nominal field length. Those are used
+            // verbatim in preference to an invented one, rotating with the
             // existing consecutive-read counter only when the field is
             // visited. Preparation/skip cannot consume a future version.
             let length = self.exec_buf.len();
@@ -1413,10 +1386,11 @@ impl Upd765a {
                     .copy_from_slice(&sector.data[start..start + length]);
             } else if (progress.pending_st1 | progress.pending_st2) & 0x20 != 0
                 && self.reread_count > 0
+                && fits_on_a_track(self.cmd_buf[5])
             {
-                // Fuse-derived fallback when complete versions are absent;
-                // never distort a preserved version supplied by the image.
-                apply_marginal_variation(&mut self.exec_buf, self.reread_count);
+                // Invented only when the image holds a single reading; never
+                // distort a preserved version it supplies.
+                weak::vary_weak_field(&mut self.exec_buf, self.reread_count);
             }
         }
     }
@@ -3312,34 +3286,65 @@ mod tests {
             first, second,
             "marginal sector returns different bytes on re-read"
         );
-        // FUSE recipe: XOR every 29th byte with offset, scoped to first
-        // 64 bytes when count == 1. Bytes outside that window are
-        // unchanged.
-        for (i, (&f, &s)) in first.iter().zip(second.iter()).enumerate() {
-            if i % 29 == 0 && i < 64 {
-                assert_eq!(s, f ^ (i as u8), "byte {i} should be XOR'd");
-            } else {
-                assert_eq!(s, f, "byte {i} unchanged at count=1");
-            }
-        }
     }
 
     #[test]
-    fn marginal_sector_third_read_mangles_full_sector() {
+    fn marginal_sector_third_read_varies_again() {
         let mut fdc = Upd765a::new(SPECTRUM_128_CPU_HZ);
         fdc.insert_disk(0, marginal_image());
         let first = issue_read_sector_2(&mut fdc);
-        let _second = issue_read_sector_2(&mut fdc);
+        let second = issue_read_sector_2(&mut fdc);
         let third = issue_read_sector_2(&mut fdc);
         assert_eq!(fdc.reread_count, 2);
-        // count >= 2 mangles every 29th byte across the full sector.
-        for (i, (&f, &t)) in first.iter().zip(third.iter()).enumerate() {
-            if i % 29 == 0 {
-                assert_eq!(t, f ^ (i as u8), "byte {i} XOR'd at count=2");
-            } else {
-                assert_eq!(t, f, "byte {i} unchanged at non-29 offset");
-            }
-        }
+        assert_ne!(third, first, "differs from the recorded bytes");
+        assert_ne!(third, second, "differs from the read before");
+    }
+
+    /// Reads a size 6 sector `times` times and returns the bytes of each.
+    fn read_oversized(times: usize) -> Vec<Vec<u8>> {
+        let mut fdc = Upd765a::new(SPECTRUM_128_CPU_HZ);
+        fdc.insert_disk(
+            0,
+            DiskImage {
+                sides: 1,
+                tracks_per_side: 1,
+                tracks: vec![vec![DiskTrack {
+                    sectors: vec![DiskSector {
+                        c: 0,
+                        h: 0,
+                        id: 1,
+                        n: 6,
+                        st1: 0x20,
+                        st2: 0x20,
+                        data: (0..6144).map(|i| (i % 251) as u8).collect(),
+                    }],
+                }]],
+            },
+        );
+        (0..times)
+            .map(|_| {
+                for byte in [0x06, 0x00, 0x00, 0x00, 0x01, 0x06, 0x01, 0x2A, 0xFF] {
+                    fdc.write_data(byte);
+                }
+                let mut bytes = Vec::new();
+                while fdc.phase != Phase::Result {
+                    bytes.push(fdc.read_ready());
+                }
+                assert_eq!(fdc.st1 & 0x20, 0x20, "the CRC error is still reported");
+                while fdc.phase == Phase::Result {
+                    fdc.read_ready();
+                }
+                bytes
+            })
+            .collect()
+    }
+
+    #[test]
+    fn oversized_sector_reads_the_same_every_time_despite_its_crc_error() {
+        let reads = read_oversized(4);
+        assert!(reads[0].len() >= 6144, "{}", reads[0].len());
+        assert!((0..6144).all(|i| usize::from(reads[0][i]) == i % 251));
+        assert!(reads.iter().all(|read| *read == reads[0]));
     }
 
     #[test]

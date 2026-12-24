@@ -83,6 +83,7 @@ are implementations, not measurements of hardware.
 | Transfer mode and interrupts | NEC's processor interface and Specify sections |
 | Real-time intervals on a +3 and a CPC | The data sheet's intervals, at 3.5469 MHz and 4 MHz host clocks |
 | READY, two-side, seek and status inputs | The controller's own input contract; the tests say they do not establish the +3's physical wiring or step timing |
+| Weak sectors, stored once in the image | The variation is invented, not measured. The tests check that a weak sector changes on every re-read, and that an 8,192-byte sector, which is longer than a track, does not |
 | Read pacing, progress and media change | The tests name no outside source |
 
 Several test files say what they do not assert: failed CHRN and physical
