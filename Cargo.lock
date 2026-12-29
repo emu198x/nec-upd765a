@@ -12,9 +12,9 @@ dependencies = [
 
 [[package]]
 name = "format198x-amstrad-cpc-dsk"
-version = "0.1.2"
+version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f77fe6fb0505090e8f5a39b2968cd0ffc7c3ae5e86d0bd3f670e7b48ba0ba9a"
+checksum = "3d7b20be402d40eeeee429cb31adc19572ee66cd6ed0335f460704376917da73"
 
 [[package]]
 name = "proc-macro2"
