@@ -51,19 +51,18 @@ from a source.
 | Read: ID to first byte | 39 MFM or 19 FM byte times | The write figure below plus one byte. Applies to the first sector and to each sector a clocked search finds. Later sectors of an unclocked read start one byte time after the previous sector's last byte |
 | Write and Scan: ID to first byte | 38 MFM or 18 FM byte times | Fuse's count of gap, sync and mark bytes: 22 + 12 + 3 + 1 in MFM, 11 + 6 + 1 in FM |
 | Format: start to first ID byte | 162 MFM or 80 FM byte times | The crate's track layout; see [Format Track](commands.md#format-track-0d) |
-| Head load wait | HLT × 4 ms | MAME's Read ID timing. Used only for clocked searches. The 1978 data sheet gives (HLT + 1) × 2 ms at 8 MHz, so (HLT + 1) × 4 ms at 4 MHz; see [Known gaps](known-gaps.md#head-load-and-unload) |
+| Head load wait | HLT × 4 ms | The A/B data sheet's 2 ms a unit at 8 MHz (`01` = 2 ms), doubled at 4 MHz. Used only for clocked searches. The 1978 data sheet differs, and HLT = 0 is not defined; see [Known gaps](known-gaps.md#head-load-and-unload) |
 | Head unload | Not modelled | |
 | One revolution | 200 ms (300 rpm) | Fixed in the crate |
 | Track capacity | 6250 bytes MFM, 3125 FM | One revolution at the byte times above |
 
 ### Step rate
 
-SRT is the top four bits of Specify's second byte. A new or reset
-controller holds SRT = 0, which gives 32 ms a step. That default is the
-crate's own. No power-on value is established, and the A/B data sheet says
-a reset leaves SRT unchanged (printed 5-4), so the crate's reset differs
-from the data sheet. See
-[Known gaps](known-gaps.md#power-on-and-reset-values).
+SRT is the top four bits of Specify's second byte. A new controller holds
+SRT = 0, which gives 32 ms a step. That default is the crate's own, as no
+power-on value is established. A reset leaves SRT unchanged, as the A/B
+data sheet says (printed 5-4). See
+[Known gaps](known-gaps.md#power-on-values-and-what-a-reset-keeps).
 
 A seek of n cylinders takes n step intervals from the command's last byte
 to its interrupt: the first step is immediate, and completion comes one

@@ -53,3 +53,18 @@ fn specify_changes_seek_rate_and_distance_using_real_elapsed_ticks() {
         assert_eq!(zero, 0);
     }
 }
+
+/// The µPD765A/B data sheet (printed 5-4) says RESET does not affect SRT.
+#[test]
+fn reset_keeps_the_programmed_step_rate() {
+    let mut f = ready();
+    command(&mut f, &[3, 15 << 4, 3]);
+    let before = journey(&mut f, 1);
+    f.reset();
+    for _ in 0..100_000 {
+        f.tick();
+    }
+    command(&mut f, &[8]);
+    assert_eq!([f.read_data(), f.read_data()], [0xc0, 1]);
+    assert_eq!(journey(&mut f, 0), before);
+}

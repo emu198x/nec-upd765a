@@ -95,6 +95,18 @@ fn head_load_can_advance_past_an_id_before_search_starts() {
     assert_eq!(result(&mut fdc, 650), [0, 0, 0, 0, 0, 7, 2]);
 }
 
+/// The µPD765A/B data sheet (printed 5-4) says RESET does not affect HLT.
+#[test]
+fn reset_keeps_the_programmed_head_load_time() {
+    let mut fdc = controller(&[4, 7, 9, 2]);
+    fdc.set_read_id_motor(0, true);
+    command(&mut fdc, &[3, 0xdf, 8]);
+    fdc.reset();
+    tick(&mut fdc, 100);
+    start(&mut fdc);
+    assert_eq!(result(&mut fdc, 650), [0, 0, 0, 0, 0, 7, 2]);
+}
+
 #[test]
 fn missing_id_waits_for_two_index_crossings_after_head_load() {
     let replay = |initial, wait, hlt: u8| {
