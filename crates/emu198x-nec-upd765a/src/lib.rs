@@ -184,8 +184,9 @@ pub struct Upd765a {
 
     /// Active per-logical-unit motion; physical drives may be aliased.
     motion: [Option<Motion>; 4],
-    /// Programmed SRT nibble. Reset 0 is an explicit model fallback, not a
-    /// hardware power-on guarantee; qualification must issue Specify first.
+    /// Programmed SRT nibble, kept across a reset. The power-on 0 is an
+    /// explicit model fallback, not a hardware guarantee; qualification must
+    /// issue Specify first.
     step_rate: u8,
 
     /// AND-mask applied to the unit-select bits of every command byte
@@ -593,6 +594,10 @@ impl Upd765a {
         let track = self.track;
         let pcn = self.pcn;
         let spindles = self.read_id_timing.spindles;
+        // The µPD765A/B data sheet (printed 5-4) says RESET does not affect
+        // the timers Specify programmed.
+        let step_rate = self.step_rate;
+        let head_load = self.read_id_timing.head_load;
         *self = Self::new(self.host_tick_hz);
         self.disks = disks;
         self.writable = writable;
@@ -605,6 +610,8 @@ impl Upd765a {
         self.track = track;
         self.pcn = pcn;
         self.read_id_timing.spindles = spindles;
+        self.step_rate = step_rate;
+        self.read_id_timing.head_load = head_load;
     }
 
     /// Repair active ID-error reads captured by earlier version-6 snapshots.

@@ -163,7 +163,7 @@ fn reprogramming_preserves_current_interval_and_reset_aborts_without_more_steps(
     advance(&mut f, 100_000);
     assert_eq!((f.track[0], f.pcn[0]), (position, pcn));
     assert!(f.motion.iter().all(Option::is_none));
-    assert_eq!(f.step_rate, 0);
+    assert_eq!(f.step_rate, 15, "RESET does not affect SRT");
     // Reset may rediscover READY, but must not invent a seek completion.
     assert!(
         f.seek_pending

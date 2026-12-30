@@ -44,20 +44,16 @@ not model that difference.
 **To settle:** a side-by-side reading of the two data sheets, and
 identification of the part fitted to each machine.
 
-### Power-on and reset values
+### Power-on values, and what a reset keeps
 
-A new or reset controller holds step rate 0, head load time 0 and non-DMA
-mode. These are defaults of the crate. No power-on value is established.
+A new controller holds step rate 0, head load time 0 and non-DMA mode.
+These are defaults of the crate. No power-on value is established.
 
-A reset is different. The A/B data sheet says a reset does not affect SRT,
-HUT or HLT (printed 5-4), so a real part keeps its programmed step rate
-and head load time where the crate clears them. The data sheet does not
-say what a reset does to the transfer mode. Whether a real part keeps its
-present cylinder numbers across a reset has not been checked. Hosts should
-issue Specify after power-on and after every reset.
-
-**To pick up:** keep SRT and HLT across `reset()` in `src/lib.rs`, or
-record why the crate departs from the data sheet.
+A reset keeps the step rate and head load time, as the A/B data sheet says
+(printed 5-4), and returns the transfer mode to non-DMA. The data sheet
+does not say what a reset does to the transfer mode. The crate also keeps
+the present cylinder numbers; whether a real part does has not been
+checked. Hosts should issue Specify after power-on and after every reset.
 
 ### No terminal count, no DMA signals
 
@@ -123,17 +119,22 @@ sectors by call count.
 
 ### Head load and unload
 
-HLT delays only clocked searches, at 4 ms a unit, a figure taken from MAME.
+HLT delays only clocked searches, at 4 ms a unit.
 HUT is ignored. The head is never unloaded, so every clocked command that
 loads the head waits the full HLT, including one issued straight after
 another.
 
-The 1978 data sheet (printed p16) gives HLT from 2 to 256 ms in 2 ms steps
-(`00` = 2 ms) and HUT from 0 to 240 ms in 16 ms steps (`00` = 0 ms), at
-8 MHz, with all intervals doubled at 4 MHz. So the data sheet's head load
-time at 4 MHz is (HLT + 1) × 4 ms, one step longer than the crate's, and
-HLT = 0 is not zero. The A/B data sheet (printed 5-13) gives HLT 2 to
-254 ms and HUT 16 to 240 ms.
+The two data sheets count HLT differently. The A/B data sheet gives 2 to
+254 ms at 8 MHz, with `01` = 2 ms and `02` = 4 ms, so HLT × 4 ms at 4 MHz.
+The crate follows it, because it models the A part. The 1978 data sheet
+(printed p16) gives 2 to 256 ms with `00` = 2 ms, so one step longer for
+the original µPD765.
+
+The A/B data sheet does not define HLT = 0. The crate waits no time for it.
+**To settle:** a measurement on an identified part with HLT = 0.
+
+For HUT, the 1978 data sheet gives 0 to 240 ms in 16 ms steps and the A/B
+data sheet (printed 5-13) gives 16 to 240 ms.
 
 ### Seek and Recalibrate
 
