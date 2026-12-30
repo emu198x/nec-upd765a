@@ -2092,6 +2092,66 @@ impl Upd765a {
             }
         }
     }
+
+    /// Advance `ticks` host ticks, exactly as that many calls to
+    /// [`tick`](Self::tick) would with the drive inputs held still.
+    pub fn run(&mut self, mut ticks: u32) {
+        while ticks != 0 {
+            let quiet = self.quiet_ticks().min(ticks);
+            if quiet == 0 {
+                self.tick();
+                ticks -= 1;
+                continue;
+            }
+            self.ready_poll_phase += u64::from(quiet) * 1_000_000;
+            for motion in self.motion.iter_mut().flatten() {
+                motion.remaining -= u64::from(quiet) * 1_000_000;
+            }
+            self.turn_spindles(quiet);
+            if self.transferring() {
+                self.exec_timeout -= quiet;
+            }
+            ticks -= quiet;
+        }
+    }
+
+    /// How many of the coming ticks only count time, if the host changes no
+    /// input and touches no register: nothing it could read or sense changes,
+    /// and no input is sampled. There may be more.
+    #[must_use]
+    pub fn quiet_ticks(&self) -> u32 {
+        if self.searching() {
+            return 0;
+        }
+        let period = 2048 * self.host_tick_hz;
+        let mut quiet = period.saturating_sub(self.ready_poll_phase + 1) / 1_000_000;
+        for (unit, motion) in self.motion.iter().enumerate() {
+            if let Some(motion) = motion {
+                if !self.drive_ready(unit) {
+                    return 0;
+                }
+                quiet = quiet.min(motion.remaining.saturating_sub(1) / 1_000_000);
+            }
+        }
+        if self.transferring() {
+            quiet = quiet.min(u64::from(self.exec_timeout.saturating_sub(1)));
+        }
+        u32::try_from(quiet).unwrap_or(u32::MAX)
+    }
+
+    /// Whether a command is in the phase that `exec_timeout` paces.
+    fn transferring(&self) -> bool {
+        self.phase == Phase::Execution
+            && matches!(
+                self.command,
+                Command::FormatTrack
+                    | Command::WriteData
+                    | Command::Scan
+                    | Command::ReadData
+                    | Command::ReadDeletedData
+                    | Command::ReadTrack
+            )
+    }
 }
 
 #[cfg(test)]

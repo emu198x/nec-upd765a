@@ -119,6 +119,22 @@ impl Upd765a {
         self.host_tick_hz.max(REVOLUTIONS_PER_SECOND)
     }
 
+    /// Whether an ID search is running, which has to be ticked.
+    pub(super) const fn searching(&self) -> bool {
+        self.read_id_timing.active.is_some()
+    }
+
+    /// Turn every running spindle by `ticks` host ticks.
+    pub(super) fn turn_spindles(&mut self, ticks: u32) {
+        let period = self.spindle_period();
+        for spindle in self.read_id_timing.spindles.iter_mut().flatten() {
+            if spindle.running {
+                spindle.phase += u64::from(ticks) * REVOLUTIONS_PER_SECOND;
+                spindle.phase %= period;
+            }
+        }
+    }
+
     fn read_id_load_ticks(&self, programmed: u8) -> u64 {
         // MAME's first Read ID search waits 1000 / 250 kHz per HLT unit.
         // Zero follows the model's immediate-load fallback, with no HUT yet.
