@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.7...emu198x-nec-upd765a-v0.1.8) - 2026-12-30
+
+### Performance
+
+- run the disk controller many ticks at once
+
 ## [0.1.7](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.6...emu198x-nec-upd765a-v0.1.7) - 2026-12-24
 
 ### Added
