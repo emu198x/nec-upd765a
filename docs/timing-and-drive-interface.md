@@ -50,8 +50,8 @@ from a source.
 | FM byte time | 64 µs | Twice the MFM byte time |
 | Read: ID to first byte | 39 MFM or 19 FM byte times | The write figure below plus one byte. Applies to the first sector and to each sector a clocked search finds. Later sectors of an unclocked read start one byte time after the previous sector's last byte |
 | Write and Scan: ID to first byte | 38 MFM or 18 FM byte times | Fuse's count of gap, sync and mark bytes: 22 + 12 + 3 + 1 in MFM, 11 + 6 + 1 in FM |
-| Format: start to first ID byte | 162 MFM or 80 FM byte times | The crate's track layout; see [Format Track](commands.md#format-track-0d) |
-| Head load wait | HLT × 4 ms | The A/B data sheet's 2 ms a unit at 8 MHz (`01` = 2 ms), doubled at 4 MHz. Used only for clocked searches. The 1978 data sheet differs, and HLT = 0 is not defined; see [Known gaps](known-gaps.md#head-load-and-unload) |
+| Format: start, or the index, to first ID byte | 162 MFM or 80 FM byte times | The crate's track layout; see [Format Track](commands.md#format-track-0d) |
+| Head load wait | HLT × 4 ms | The A/B data sheet's 2 ms a unit at 8 MHz (`01` = 2 ms), doubled at 4 MHz. Used only when the host supplies a motor level. The 1978 data sheet differs, and HLT = 0 is not defined; see [Known gaps](known-gaps.md#head-load-and-unload) |
 | Head unload | Not modelled | |
 | One revolution | 200 ms (300 rpm) | Fixed in the crate |
 | Track capacity | 6250 bytes MFM, 3125 FM | One revolution at the byte times above |
@@ -105,26 +105,45 @@ supplied with `set_read_id_motor`. For that drive:
   position while it is false.
 - The index passes once a revolution. Inserting or ejecting a disk resets
   the position to the index.
-- A track's sector IDs are spread evenly round the revolution in the order
-  the image stores them, each at the middle of its share. The image holds
-  no real angular positions.
+- A track's sector IDs pass in the order the image stores them. The image
+  holds no real angular positions, so the crate works them out. Each sector
+  takes 62 bytes for its marks, ID and checks, plus its data, plus an equal
+  part of what is left of 6250 bytes. On a track of equal sectors that puts
+  each ID at the middle of an equal share. Where the fields add up to more
+  than a track, as when sectors overlap, the shares are equal.
 
-Three searches use it: Read ID, MFM Read Data, and the first sector of an
-MFM Write Data with opcode byte exactly `45`. Each needs N no greater than
-7, and the write also needs a disk and no write protection; otherwise the
-crate takes the unclocked path. Each waits for the head load time, then for
-the wanted ID, and gives up when the index has passed twice. Later sectors
-of a Read Data on the same side search again but skip the head load wait.
-Everything else selects its sector at once.
+Every command that reads or writes a track uses it. Each first waits the
+head load time. Then:
 
-The crate does not model motor spin-up time. A search on a drive whose
-motor level is false waits without limit until the motor starts, READY
-drops, the disk is changed or the controller is reset. A Write Data search
-also ends if Write Protect is asserted.
+| Command | Waits for |
+|---|---|
+| Read ID | The next ID |
+| Read Data, Read Deleted Data, Write Data, Write Deleted Data, Scan | The ID of each sector, including the one after a skipped sector and the first on side 1 of a multi-track command |
+| Read Track | The index, then the next ID for each sector |
+| Format Track | The index |
 
-The spindle state, the programmed head load time and any search in
+A search for an ID gives up when the index has passed twice since it began.
+For the first sector of a Read Track the index that starts the command is
+the first of the two, so a track with no IDs ends it one turn later. Fuse
+and MAME both allow about one more turn. I follow the data sheet, which
+starts Read Track "immediately after encountering the index hole" and ends
+it when the index is met "for the second time" (1978 data sheet, printed
+p14).
+
+Format Track also ends at the next index, as the data sheet says (printed
+p14).
+
+A command with N greater than 7, no disk where the command needs one, or a
+write to a protected disk ends at once without waiting.
+
+The crate does not model motor spin-up time. A wait on a drive whose
+motor level is false lasts without limit until the motor starts, READY
+drops, the disk is changed or the controller is reset. A wait to write or
+format also ends if Write Protect is asserted.
+
+The spindle state, the programmed head load time and any wait in
 progress are saved apart from the rest of the controller. A host
-that uses clocked searches must save `read_id_timing()` beside the
+that supplies a motor level must save `read_id_timing()` beside the
 controller and give it back with `restore_read_id_timing()`, which refuses
 a state that does not fit the controller's.
 
@@ -133,8 +152,12 @@ Tested by
 `head_load_can_advance_past_an_id_before_search_starts`,
 `missing_id_waits_for_two_index_crossings_after_head_load`,
 `search_waits_for_the_requested_id_and_repeats_after_one_turn`,
-`first_write_request_waits_for_the_id_and_keeps_the_byte_cadence` and
-`timing_restore_checks_that_an_in_flight_search_matches_the_controller`.
+`first_write_request_waits_for_the_id_and_keeps_the_byte_cadence`,
+`timing_restore_checks_that_an_in_flight_search_matches_the_controller`,
+`a_long_sector_leaves_time_to_reach_the_short_one_after_it`,
+`a_host_that_supplies_no_motor_waits_for_nothing`,
+`a_wait_can_be_saved_and_counted_off_at_once` and
+the rest of `tests/rotation.rs`.
 
 ### READY polling
 

@@ -104,23 +104,35 @@ others were left.
 
 ### Rotation and ID search
 
-Clocked searches exist only for Read ID, MFM Read Data and the first
-sector of a plain MFM Write Data, and only when the host supplies a motor
-level. Sector positions are invented: evenly spaced, in stored order.
+Commands wait for the disk to turn only when the host supplies a motor
+level. Without one nothing waits, and Read ID steps through sectors by call
+count.
 
-Not clocked: Read Deleted Data, Read Track, Scan, Format's wait for the
-index, FM reads and writes, Write Deleted Data, later sectors of a write,
-and later sectors of a read with SK set or after a side change.
+With one, sector positions are worked out from the sector sizes, in stored
+order. The image holds no real ones, so a loader that measures the time
+between two IDs on an unusual track sees the crate's figure, not the
+disk's. Where the fields overlap, as on some protected tracks, the
+positions are only an equal division of the turn.
 
-Without a motor level nothing is clocked, and Read ID steps through
-sectors by call count.
+Not settled:
+
+- When a Read Track of a track with no IDs ends. The crate ends it one turn
+  after the index that started it, following the data sheet. Fuse and MAME
+  take about a turn longer.
+- A Read Track with EOT above the number of sectors. The crate goes round
+  again until it has read EOT sectors, and so does Fuse. MAME stops after
+  two more index pulses.
+- Whether the head load wait comes before the search for the index, as in
+  the crate, Fuse and MAME, or runs alongside it.
+
+**To settle:** time these on a real +3 against the index pulse.
 
 **Issue:** [#2520](https://github.com/emu198x/emu198x/issues/2520).
 
 ### Head load and unload
 
-HLT delays only clocked searches, at 4 ms a unit.
-HUT is ignored. The head is never unloaded, so every clocked command that
+HLT is used only when the host supplies a motor level, at 4 ms a unit.
+HUT is ignored. The head is never unloaded, so every command that then
 loads the head waits the full HLT, including one issued straight after
 another.
 
@@ -179,14 +191,14 @@ Found by reading the code; the suite's records do not mention it.
 | Command | Tests READY at the start |
 |---|---|
 | Read Data, Read Deleted Data, Read Track, Read ID, Format Track, Seek, Recalibrate | Yes |
-| Write Data, Write Deleted Data | Only when the clocked search is used; otherwise they test only for a mounted disk |
-| Scan | No; it tests only for a mounted disk |
+| Write Data, Write Deleted Data, Scan | Only when the host supplies a motor level; otherwise they test only for a mounted disk |
 
-So with a disk mounted and the READY input false, an unclocked write or a
-scan runs. The A/B data sheet's ST0 table says a read or write issued when
+So with a disk mounted and the READY input false, a write or scan
+runs if the host supplies no motor level. The A/B data sheet's ST0 table says a read or write issued when
 not ready sets NR (printed 5-12).
 
-During execution, only clocked searches, Seek and Recalibrate watch READY.
+During execution, only a wait for the disk to turn, Seek and Recalibrate
+watch READY.
 A read, write, scan or format that has passed its start carries on if READY
 drops.
 
@@ -363,8 +375,7 @@ ID succeeds. Found by reading the code.
 ### Format Track
 
 Format commits whole sectors. Not modelled: a partly written ID, what
-survives of the old track after an interrupted format, the index pulse that
-starts a real format, and anything about a layout too long for the track
+survives of the old track after an interrupted format, and anything about a layout too long for the track
 beyond refusing it, and when the real part samples write protect during a
 format. The result C, H, R and N after an abnormal end has no source.
 Fault is not consulted.

@@ -938,7 +938,7 @@ impl Upd765a {
                 self.st2 = 0;
                 self.head = (self.cmd_buf[1] >> 2) & 1;
                 self.sector = self.cmd_buf[4];
-                if !self.begin_clocked_write_data_search() {
+                if !self.begin_clocked_write_search(true) {
                     self.start_write_sector();
                 }
             }
@@ -979,7 +979,7 @@ impl Upd765a {
             }
             Command::Specify => {
                 // NEC Specify: ND is persistent global transfer configuration.
-                // Apply HLT to clocked Read ID. HUT and other commands keep their existing timing.
+                // HLT applies to clocked searches. HUT is not modelled.
                 self.step_rate = self.cmd_buf[1] >> 4;
                 self.non_dma_mode = self.cmd_buf[2] & 1 != 0;
                 self.read_id_timing.head_load = self.cmd_buf[2] >> 1;
@@ -1039,7 +1039,22 @@ impl Upd765a {
             self.write_result(4, 0);
             return;
         }
-        self.start_scan_sector();
+        if !self.begin_clocked_scan_search(true) {
+            self.start_scan_sector();
+        }
+    }
+
+    fn begin_clocked_scan_search(&mut self, load_head: bool) -> bool {
+        let drive = self.read_id_drive();
+        if self.disks[drive].is_none()
+            || !self.begin_clocked_search(self.execution_status(), load_head)
+        {
+            return false;
+        }
+        if !self.drive_ready(drive) {
+            self.abort_clocked_search();
+        }
+        true
     }
 
     fn start_scan_sector(&mut self) {
@@ -1089,6 +1104,9 @@ impl Upd765a {
                 self.st2 |= ST2_CM;
                 if !self.advance_scan_sector() {
                     self.write_result(0x80, (self.st2 & ST2_CM) | 4);
+                    return;
+                }
+                if self.begin_clocked_scan_search(false) {
                     return;
                 }
                 continue;
@@ -1160,7 +1178,9 @@ impl Upd765a {
                 self.cmd_buf[5],
             );
         } else if self.advance_scan_sector() {
-            self.start_scan_sector();
+            if !self.begin_clocked_scan_search(false) {
+                self.start_scan_sector();
+            }
         } else {
             self.write_result(0x80, self.st2);
         }
@@ -1203,27 +1223,24 @@ impl Upd765a {
             self.read_result();
             return;
         }
-        if self.begin_clocked_read_data_search(true) {
+        if self.begin_clocked_read_search(true) {
             return;
         }
-        if self.prepare_read_sector() {
+        if self.prepare_read_sector(None) {
             self.phase = Phase::Execution;
             self.start_read_preamble();
         }
     }
 
-    fn begin_clocked_read_data_search(&mut self, load_head: bool) -> bool {
-        if self.command != Command::ReadData
-            || self.cmd_buf[0] & 0x40 == 0
+    fn begin_clocked_read_search(&mut self, load_head: bool) -> bool {
+        let no_track = self.command == Command::ReadTrack
+            && (self.disks[self.read_id_drive()].is_none() || self.cmd_buf[6] == 0);
+        if no_track
             || self.cmd_buf[5] > 7
             || !self.begin_clocked_search(self.execution_status(), load_head)
         {
             return false;
         }
-        self.exec_buf.clear();
-        self.exec_pos = 0;
-        self.exec_timeout = 0;
-        self.write_start_pending = false;
         if let Some(progress) = &mut self.read_progress {
             progress.pending_st1 = 0;
             progress.pending_st2 = 0;
@@ -1233,7 +1250,9 @@ impl Upd765a {
 
     // Select one represented field. Preserve the existing bounded size, SK,
     // fill and physical-track rules; do not predict the rest of the command.
-    fn prepare_read_sector(&mut self) -> bool {
+    // Read Track takes the field whose ID has just passed, if rotation is
+    // clocked, or else counts through the recorded order.
+    fn prepare_read_sector(&mut self, passing: Option<usize>) -> bool {
         let drive = usize::from(self.cmd_buf[1] & self.drive_select_mask);
         let track = self.track[drive];
         let is_track = self.command == Command::ReadTrack;
@@ -1257,7 +1276,7 @@ impl Upd765a {
                 return false;
             }
             let sec = if is_track {
-                sectors.get(usize::from(completed) % sectors.len())
+                sectors.get(passing.unwrap_or(usize::from(completed) % sectors.len()))
             } else {
                 // HD selected the physical side above; H is the recorded ID
                 // byte and can differ. Fuse seek_id and MAME sector_matches
@@ -1303,6 +1322,9 @@ impl Upd765a {
                         self.sector = self.sector.wrapping_add(1);
                     }
                     self.read_result();
+                    return false;
+                }
+                if self.begin_clocked_read_search(false) {
                     return false;
                 }
                 continue;
@@ -1439,7 +1461,6 @@ impl Upd765a {
                 self.read_result();
                 return;
             }
-            let head = self.head;
             if !self.advance_read_sector() {
                 if self.st1 == 0 && self.st2 == 0 {
                     self.st1 |= 0x80;
@@ -1447,19 +1468,14 @@ impl Upd765a {
                 self.read_result();
                 return;
             }
-            // A continued same-side read starts looking for the next CHRN
-            // with the head already loaded. SK and side changes retain their
-            // existing sector-level handling.
-            if self.head == head
-                && self.cmd_buf[0] & 0x20 == 0
-                && self.begin_clocked_read_data_search(false)
-            {
-                return;
-            }
+        }
+        // A continued read looks for the next ID with the head already loaded.
+        if self.begin_clocked_read_search(false) {
+            return;
         }
         // Keep the pending byte-clock boundary, including host latency. This
         // does not add a new inter-sector timing model.
-        self.prepare_read_sector();
+        self.prepare_read_sector(None);
     }
 
     fn read_result(&mut self) {
@@ -1595,20 +1611,15 @@ impl Upd765a {
         );
     }
 
-    fn begin_clocked_write_data_search(&mut self) -> bool {
+    fn begin_clocked_write_search(&mut self, load_head: bool) -> bool {
         let drive = self.read_id_drive();
-        if self.cmd_buf[0] != 0x45
-            || self.cmd_buf[5] > 7
+        if self.cmd_buf[5] > 7
             || self.disks[drive].is_none()
             || self.writes_inhibited(drive)
-            || !self.begin_clocked_search(self.execution_status(), true)
+            || !self.begin_clocked_search(self.execution_status(), load_head)
         {
             return false;
         }
-        self.exec_buf.clear();
-        self.exec_pos = 0;
-        self.exec_timeout = 0;
-        self.write_start_pending = false;
         if !self.drive_ready(drive) {
             self.abort_clocked_search();
         }
@@ -1775,7 +1786,7 @@ impl Upd765a {
                 self.cmd_buf[1] |= 4;
                 self.cmd_buf[3] = 1;
                 self.st0 |= 4;
-                self.start_write_sector();
+                self.continue_write();
                 return;
             }
             // +3 supplies no TC. Retain Fuse's next-CHRN convention with EN.
@@ -1792,6 +1803,12 @@ impl Upd765a {
             self.write_result(0x80, 0);
         } else {
             self.sector = self.sector.wrapping_add(1);
+            self.continue_write();
+        }
+    }
+
+    fn continue_write(&mut self) {
+        if !self.begin_clocked_write_search(false) {
             self.start_write_sector();
         }
     }
@@ -1800,7 +1817,7 @@ impl Upd765a {
     // supplied CHRN is recorded verbatim. Fuse start_write_id / write_data
     // commits one ID tuple at a time. MAME WRITE_TRACK_* supplies the encoded
     // preamble and sector byte counts. This remains a sector-image model:
-    // no flux transitions, angular phase, head-load latency or partial-ID CRC.
+    // no flux transitions or partial-ID CRC.
     fn format_layout(&self) -> (u32, u32, u32) {
         let mfm = self.cmd_buf[0] & 0x40 != 0;
         let preamble = if mfm { 146 } else { 73 };
@@ -1846,7 +1863,7 @@ impl Upd765a {
             self.format_result(0x04, true);
             return;
         }
-        let (preamble, sync, span) = self.format_layout();
+        let (preamble, _, span) = self.format_layout();
         let capacity = if self.cmd_buf[0] & 0x40 != 0 {
             6250
         } else {
@@ -1858,6 +1875,14 @@ impl Upd765a {
             self.format_result(0x04, true);
             return;
         }
+        if !self.begin_clocked_search(self.execution_status(), true) {
+            self.begin_format();
+        }
+    }
+
+    /// Start writing the track, at the index if rotation is clocked.
+    fn begin_format(&mut self) {
+        let (preamble, sync, _) = self.format_layout();
         self.exec_buf.resize(usize::from(self.cmd_buf[3]) * 4, 0);
         self.phase = Phase::Execution;
         self.main_status = self.execution_status();
@@ -1947,6 +1972,13 @@ impl Upd765a {
         self.write_start_pending = true;
         // Host service latency must not stretch the encoded track interval.
         self.exec_timeout += (wait - 1) * self.write_byte_ticks();
+        // NEC, December 1978, p14: formatting goes on until the index hole
+        // comes round again.
+        if self.exec_pos == self.exec_buf.len()
+            && let Some(ticks) = self.ticks_to_index()
+        {
+            self.exec_timeout = u32::try_from(ticks).unwrap_or(u32::MAX);
+        }
     }
 
     fn tick_format(&mut self) {
@@ -2115,6 +2147,7 @@ impl Upd765a {
                 motion.remaining -= u64::from(quiet) * 1_000_000;
             }
             self.turn_spindles(quiet);
+            self.run_head_load(quiet);
             if self.transferring() {
                 self.exec_timeout -= quiet;
             }
@@ -2127,9 +2160,6 @@ impl Upd765a {
     /// and no input is sampled. There may be more.
     #[must_use]
     pub fn quiet_ticks(&self) -> u32 {
-        if self.searching() {
-            return 0;
-        }
         let period = 2048 * self.host_tick_hz;
         let mut quiet = period.saturating_sub(self.ready_poll_phase + 1) / 1_000_000;
         for (unit, motion) in self.motion.iter().enumerate() {
@@ -2143,12 +2173,16 @@ impl Upd765a {
         if self.transferring() {
             quiet = quiet.min(u64::from(self.exec_timeout.saturating_sub(1)));
         }
+        if let Some(search) = self.quiet_search_ticks() {
+            quiet = quiet.min(search);
+        }
         u32::try_from(quiet).unwrap_or(u32::MAX)
     }
 
     /// Whether a command is in the phase that `exec_timeout` paces.
     fn transferring(&self) -> bool {
         self.phase == Phase::Execution
+            && !self.searching()
             && matches!(
                 self.command,
                 Command::FormatTrack

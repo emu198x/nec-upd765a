@@ -119,7 +119,7 @@ Bytes: `03`, SRT and HUT, HLT and ND.
 |---|---|---|
 | SRT | High four bits of byte 2 | Sets the step interval for Seek and Recalibrate |
 | HUT | Low four bits of byte 2 | Ignored |
-| HLT | High seven bits of byte 3 | Sets the head load wait, but only for clocked ID searches |
+| HLT | High seven bits of byte 3 | Sets the head load wait, but only when the host supplies a motor level |
 | ND | Bit 0 of byte 3 | 1 selects non-DMA mode, 0 selects DMA mode |
 
 Specify has no result phase and raises no interrupt. The controller returns
@@ -375,9 +375,7 @@ Bytes: opcode with MT, MF and SK; HD and unit; C; H; R; N; EOT; GPL; DTL.
 GPL is ignored.
 
 Read Data wants sectors with a normal data mark. Read Deleted Data wants
-sectors with a deleted data mark. Otherwise the two are the same, except
-that only Read Data uses the clocked ID search (see
-[Timing](#read-timing)).
+sectors with a deleted data mark. Otherwise the two are the same.
 
 ### Starting
 
@@ -511,7 +509,7 @@ In non-DMA mode the main status register shows `70` while a sector is
 being transferred and no byte is waiting, and `F0` when one is. During a
 clocked ID search it shows `30`.
 
-Without a motor level, and always for Read Deleted Data and FM, the first
+Without a motor level, the first
 byte of the command's first sector is offered 39 byte times (MFM) or 19
 byte times (FM) after the command starts. Later sectors add no gap: the
 next sector's first byte is due one byte time after the previous sector's
@@ -520,17 +518,16 @@ arrive every
 32 µs (MFM) or 64 µs (FM). A late read does not move the next byte. If a
 byte is still waiting when the next is due, the command ends with OR.
 
-With a motor level, an MFM Read Data first waits the head load time and
+With a motor level, the command first waits the head load time and
 then waits for the wanted ID to rotate under the head. If the index passes
 twice first, the command ends with ST1 = `04` (ND), or `01` (MA) when the
 track holds no sectors, plus WC and BC as above. Once the ID is found the
-39 byte times above follow. Later sectors on the same side are found the
-same way, without a second head load wait, but only when SK is clear. With
-SK set, or after a switch to side 1, later sectors are selected at once,
-and their first byte follows on the next byte slot with no 39-byte wait.
+39 byte times (19 in FM) above follow. Later sectors are found the same
+way, without a second head load wait. That includes the sector after one
+that SK skips, and the first on side 1.
 
 While the motor level is low the disk does not turn, so a clocked search
-for Read ID or Read Data waits until the motor runs again, READY drops or
+waits until the motor runs again, READY drops or
 the disk is ejected.
 
 See [Timing and the drive interface](timing-and-drive-interface.md) for
@@ -576,7 +573,12 @@ several copies of it, or when it has a recorded data CRC error. See [Disk model]
   `interrupted_read_reports_current_sector_instead_of_eventual_eot_or_error`.
 - Clocked search: `search_waits_for_the_requested_id_and_repeats_after_one_turn`,
   `missing_sector_and_blank_track_end_at_the_second_index`,
-  `later_sector_follows_recorded_order_and_wraps_at_index`.
+  `later_sector_follows_recorded_order_and_wraps_at_index`,
+  `read_deleted_data_waits_for_each_id`,
+  `missing_deleted_sector_ends_at_the_second_index`,
+  `a_read_looks_for_the_next_id_from_where_it_skipped_a_sector`,
+  `multitrack_read_finds_the_second_side_at_the_same_angle`,
+  `single_density_commands_wait_for_their_ids`.
 
 The missing data mark case has no test in this repository. See
 [Verification](verification.md#behaviour-with-no-test-in-this-repository).
@@ -597,6 +599,13 @@ again.
 | No disk, with READY high | `48` + HD, unit | `00` | None |
 | N greater than 7, EOT = 0, an empty track, or a track the image does not hold | `40` + HD, unit | `01` (MA) | None |
 | EOT sectors read | `40` + HD, unit | `80` (EN) plus the bits below | EOT × 128 × 2^N bytes |
+
+With a motor level, the command waits the head load time, then for the
+index, and then takes each ID as it comes round. A track with no IDs ends it
+at the next index. A drive that is not ready, an empty drive, N greater than
+7 and EOT = 0 end it at once. Without a motor level it starts at the first
+stored sector straight away. See
+[Rotation](timing-and-drive-interface.md#rotation).
 
 Each sector offers 128 × 2^N bytes, using the command's N whatever the
 sector records. Short stored data is padded with zeros and long data is
@@ -651,15 +660,18 @@ Tested by `track_reads_physical_order_and_eot_count_not_sorted_ids`,
 The last three record what the crate does; their own headers say they are
 not an oracle for the disputed values.
 
+The wait for the index is tested by
+`read_track_starts_at_the_index_and_takes_ids_as_they_pass`,
+`read_track_loads_the_head_before_it_looks_for_the_index` and
+`read_track_ends_on_the_second_index_of_a_track_without_ids`.
+
 ## Write Data (`05`) and Write Deleted Data (`09`)
 
 Bytes: opcode with MT and MF; HD and unit; C; H; R; N; EOT; GPL; DTL. The
-crate ignores GPL. SK has no effect except that a write with SK set never
-uses the clocked search.
+crate ignores GPL and SK.
 
-In the crate the two commands differ in the data mark they leave on the
-sector (normal for `05`, deleted for `09`), and only Write Data can use the
-[clocked search](#clocked-search).
+In the crate the two commands differ only in the data mark they leave on the
+sector (normal for `05`, deleted for `09`).
 
 ### Starting
 
@@ -735,20 +747,20 @@ sheet's Table 2 covers only commands ended by terminal count. See
 
 ### Clocked search
 
-With a motor level for the drive, a Write Data with exactly the opcode byte
-`45` (MFM, no MT, no SK) waits the head load time and then for the wanted
-ID to rotate under the head before step 1 above. If the index passes twice
+With a motor level for the drive, either command waits the head load time
+and then for the wanted ID to rotate under the head before step 1 above.
+Later sectors, on either side, are found the same way without a second head
+load wait. If the index passes twice
 first, the command ends with ST1 = `04`, plus WC and BC in ST2 if the first
 sector with that R has the wrong C. A sector whose R matches but whose C, H
 or N differs counts as not found, so in a clocked search those cases also
 end only at the second index. READY low at the start, or lost during the
 search, ends it with ST0 `48`; write protection ends it with ST1 = `02`.
-Nothing is written in any of these cases.
+The sector is not written in any of these cases, and sectors before it stay
+written.
 
-Write Deleted Data, FM writes, MT writes, SK writes and every sector after
-the first do not use the clocked search. Nor does a write with N greater
-than 7, no disk or write protection set; those go straight to the checks
-under Starting.
+A write with N greater than 7, no disk or write protection set does not
+search. It goes straight to the checks under Starting.
 
 ### Tests
 
@@ -768,8 +780,11 @@ under Starting.
 `deleted_partial_overrun_preserves_mark_prefix_and_crc_error`,
 `zero_byte_overrun_writes_deleted_mark_before_first_host_byte`,
 `first_write_request_waits_for_the_id_and_keeps_the_byte_cadence`,
-`missing_write_id_reaches_the_second_index_without_changing_the_image` and
-`protection_and_ready_changes_abort_before_any_media_mutation`.
+`missing_write_id_reaches_the_second_index_without_changing_the_image`,
+`protection_and_ready_changes_abort_before_any_media_mutation`,
+`every_write_waits_for_each_id`,
+`multitrack_write_waits_on_the_second_side` and
+`missing_later_write_keeps_the_sector_already_written`.
 
 ## Format Track (`0D`)
 
@@ -803,6 +818,11 @@ write protection and returns ST0 `48`.
 
 ### Transferring
 
+With a motor level, a format that passes the checks above waits the head
+load time and then for the index. During that wait READY low or an ejected
+disk ends it with ST0 = `48`, and write protection ends it with ST1 = `02`,
+with the track unchanged. Without a motor level it begins at once.
+
 For each sector the host supplies four bytes: C, H, R and N for that
 sector's ID.
 
@@ -816,7 +836,8 @@ sector's ID.
 4. Each sector's first byte is requested one sector's length after the
    previous sector's first byte was requested, however quickly the host
    answered, so slow service does not stretch the track.
-5. After the last sector the crate waits out the rest of the revolution,
+5. After the last sector the crate waits for the next index, or without a
+   motor level for the rest of one revolution's bytes,
    then removes any sectors of the old track beyond SC and ends normally.
 
 The N in the command sets the data length. The N the host supplies in each
@@ -856,8 +877,10 @@ crate does.
 `fm_format_uses_slower_byte_period_and_preserves_sector_order`,
 `external_protection_blocks_format_start_id_mutation_and_final_truncation`,
 `not_ready_mounted_image_rejects_format_without_execution`,
-`ready_assertion_after_rejection_allows_a_fresh_format` and
-`format_success_preserves_authored_ids_and_command_sized_filler`.
+`ready_assertion_after_rejection_allows_a_fresh_format`,
+`format_success_preserves_authored_ids_and_command_sized_filler`,
+`format_runs_from_one_index_to_the_next` and
+`format_can_stop_before_the_index_without_touching_the_track`.
 
 ## Scan Equal (`11`), Scan Low or Equal (`19`), Scan High or Equal (`1D`)
 
@@ -881,8 +904,14 @@ changes the disk.
 If skipping carries R past EOT, the command ends with ST0 `40`, ST1 `80`
 (EN) and ST2 `44` (CM and SN).
 
-The crate does not test the READY input for Scan, only whether a disk is
-mounted.
+Without a motor level the crate does not test the READY input for Scan, only
+whether a disk is mounted.
+
+With a motor level, Scan waits the head load time and then for the ID of
+each sector, as Read Data does. If the index passes twice first, the command
+ends with ST1 = `04`, or `01` when the track holds no sectors, plus WC and
+BC. READY low at the start or during a wait ends it with ST0 `48`. While it
+waits the main status register shows `30`.
 
 ### Comparing
 
@@ -942,5 +971,7 @@ Tested by `scan_equal_low_high_truth_table`,
 `scan_missing_and_crc_errors_terminate_abnormally`,
 `scan_multitrack_and_missed_eot_are_distinct`,
 `scan_ff_is_literal_and_n0_uses_sector_length_not_step`,
-`scan_ejection_aborts_without_a_fictitious_comparison` and
-`scan_equal_counts_first_later_and_absent_hits_without_mutating_media`.
+`scan_ejection_aborts_without_a_fictitious_comparison`,
+`scan_equal_counts_first_later_and_absent_hits_without_mutating_media`,
+`scan_waits_for_each_id`, `scan_searches_again_after_a_skipped_sector` and
+`scan_without_an_id_ends_at_the_second_index_or_when_the_drive_stops`.

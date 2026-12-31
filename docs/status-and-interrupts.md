@@ -33,7 +33,7 @@ Typical values:
 | Read executing, no byte ready (non-DMA) | `70` |
 | Read executing, byte ready (non-DMA) | `F0` |
 | Clocked Read ID search | `10` |
-| Clocked Read Data or Write Data search (non-DMA) | `30` |
+| Any other command waiting for an ID or the index (non-DMA) | `30` |
 
 In DMA mode the execution values lose `20`.
 
@@ -99,7 +99,7 @@ something a source states outright:
 | `10` | OR, overrun | The host missed a byte |
 | `04` | ND, no data | No matching sector; Read ID found an ID with a CRC error or found none; Read Track met a sector whose ID differs from the command's; Write met a sector whose stored length is not 128 × 2^N; a parameter the crate cannot handle |
 | `02` | NW, not writable | Write or Format on a write-protected disk |
-| `01` | MA, missing address mark | Read ID found no ID; a sector has no data mark; Scan met a sector whose stored data is short or whose recorded ST1 has MA; a clocked Read Data searched an empty track; Read Track on an empty or absent track, or with EOT = 0 or N greater than 7 |
+| `01` | MA, missing address mark | Read ID found no ID; a sector has no data mark; Scan met a sector whose stored data is short or whose recorded ST1 has MA; a clocked read or Scan searched an empty track; Read Track on an empty or absent track, or with EOT = 0 or N greater than 7 |
 
 Bit `40` and bit `08` are never set by the crate, except that a sector's
 recorded ST1 is ORed into the result when a read finishes that sector, or

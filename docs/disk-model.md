@@ -188,7 +188,7 @@ needs no separate image.
 Three things a host must know:
 
 - **Spindle state is separate.** The spindle state, the programmed head
-  load time and any search in progress are saved apart from the rest of
+  load time and any wait for the disk to turn are saved apart from the rest of
   the controller. Save `read_id_timing()` beside the controller and restore it with `restore_read_id_timing()`. See
   [Rotation](timing-and-drive-interface.md#rotation).
 - **The command list is append-only.** The saved form identifies the
