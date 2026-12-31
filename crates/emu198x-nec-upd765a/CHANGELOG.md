@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.10](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.9...emu198x-nec-upd765a-v0.1.10) - 2026-12-31
+
+### Fixed
+
+- carry on an old Read Track from the right sector
+- make every disk command wait for the disk to turn
+
 ## [0.1.9](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.8...emu198x-nec-upd765a-v0.1.9) - 2026-12-30
 
 ### Fixed
