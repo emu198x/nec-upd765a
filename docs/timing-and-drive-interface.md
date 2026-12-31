@@ -147,6 +147,12 @@ that supplies a motor level must save `read_id_timing()` beside the
 controller and give it back with `restore_read_id_timing()`, which refuses
 a state that does not fit the controller's.
 
+Version 0.1.9 and earlier started a Read Track at once, wherever the disk was.
+A save made by one of them, part-way through that command, would go on with
+whichever sector came round next. After restoring one, call
+`align_read_track()`, which turns the disk to where that read has it. Tested by
+`an_old_read_track_can_be_put_back_in_step_with_the_disk`.
+
 Tested by
 `elapsed_time_selects_the_next_recorded_id_and_repeats_after_one_turn`,
 `head_load_can_advance_past_an_id_before_search_starts`,

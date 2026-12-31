@@ -310,6 +310,35 @@ impl Upd765a {
         }
     }
 
+    /// Turn the disk to where a Read Track in progress would have it.
+    ///
+    /// Version 0.1.9 and earlier started Read Track at once, wherever the disk
+    /// was. Call this after restoring a save they made, so that the sectors
+    /// still to come follow in recorded order. It does nothing when no Read
+    /// Track is moving data.
+    pub fn align_read_track(&mut self) {
+        if self.command != Command::ReadTrack || !self.transferring() {
+            return;
+        }
+        let drive = self.read_id_drive();
+        let Some(completed) = self.read_progress.as_ref().map(|read| read.completed) else {
+            return;
+        };
+        let period = self.spindle_period();
+        let read = self.read_slot_boundary(self.read_preamble_slots() + self.exec_pos as u64);
+        let Some((turn, angle)) = self.read_id_sectors().and_then(|sectors| {
+            let (turn, mut angles) = id_angles(sectors);
+            let slot = usize::from(completed) % sectors.len().max(1);
+            Some((turn, angles.nth(slot)?))
+        }) else {
+            return;
+        };
+        if let Some(spindle) = &mut self.read_id_timing.spindles[drive] {
+            let id = (angle * u128::from(period) / turn) as u64;
+            spindle.phase = (id + u64::from(read) * REVOLUTIONS_PER_SECOND) % period;
+        }
+    }
+
     pub(super) fn abort_clocked_search(&mut self) {
         self.read_id_timing.active = None;
         match self.command {

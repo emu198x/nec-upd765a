@@ -471,3 +471,36 @@ fn a_wait_can_be_saved_and_counted_off_at_once() {
         );
     }
 }
+
+#[test]
+fn an_old_read_track_can_be_put_back_in_step_with_the_disk() {
+    for (phase, taken) in [(0, 0), (90_000, 200), (190_000, 700)] {
+        let mut fdc = Upd765a::new(1_000_000);
+        let disk = controller(vec![four([7, 1, 9, 2])]);
+        fdc.insert_disk(0, disk.disk_for_export(0).expect("mounted").clone());
+        // A command given before the motor is known starts at once, as every
+        // Read Track once did.
+        command(&mut fdc, &[0x42, 0, 0, 0, 1, 2, 4, 0x2a, 0xff]);
+        let mut bytes = Vec::new();
+        for _ in 0..taken {
+            wait(&mut fdc);
+            bytes.push(fdc.read_data());
+        }
+        // Give the disk a position that has nothing to do with the read.
+        let mut turned = Upd765a::new(1_000_000);
+        turned.set_read_id_motor(0, true);
+        tick(&mut turned, phase);
+        assert!(fdc.restore_read_id_timing(turned.read_id_timing()));
+        fdc.align_read_track();
+        loop {
+            wait(&mut fdc);
+            if fdc.read_status() == 0xd0 {
+                break;
+            }
+            bytes.push(fdc.read_data());
+        }
+        let expected: Vec<_> = [7, 1, 9, 2].into_iter().flat_map(|id| [id; 512]).collect();
+        assert!(bytes == expected, "{phase} {taken}");
+        assert_eq!(result(&mut fdc)[..3], [0x40, 0x84, 0]);
+    }
+}
