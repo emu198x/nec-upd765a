@@ -94,6 +94,7 @@ names no outside source: it holds the crate's behaviour and nothing more.
 | `tests/read_track_fields.rs` | Sizes, DTL, layouts and a missing track | None; the header says it is not an oracle |
 | `tests/ready_attention.rs`, `tests/ready_inputs.rs` | READY polling, events, draining, reset | The poll interval, in a comment |
 | `tests/recalibrate_not_ready.rs` | Recalibrate on a drive that is not ready | None |
+| `tests/rotation.rs` | Every command's wait for the disk to turn, apart from the three files named for one command | 1978 data sheet, printed pp12–15; the angles are the crate's own |
 | `tests/scan.rs` | The three scans, SH and SN, STP, MT, marks, errors | 1978 data sheet, printed p15 and Table 4 |
 | `tests/seek_readiness.rs` | Seek on a drive that is not ready | None; the header says it does not establish +3 wiring or step timing |
 | `tests/sense_interrupt.rs`, `tests/sis_busy.rs`, `tests/sis_interrupt.rs` | Sense Interrupt Status results, busy bits, the interrupt | None |

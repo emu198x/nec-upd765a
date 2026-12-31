@@ -76,9 +76,9 @@ One `tick()` does four things, in this order:
 1. advances the READY polling timer;
 2. advances head motion for every unit that is seeking;
 3. advances the spindle of every drive whose motor input the host supplies,
-   and any ID search in progress;
+   and any wait for an ID or the index;
 4. advances the byte clock of the command in its execution phase, except
-   on a tick where a clocked search is in progress.
+   on a tick where such a wait is in progress.
 
 All intervals assume the timings NEC gives for a 4 MHz controller clock at
 250 kbit/s MFM (125 kbit/s FM) and a 300 rpm drive. The crate has no setting
@@ -97,7 +97,7 @@ for another controller clock, data rate or spindle speed. See
 | Track Zero | `set_track_zero(drive, level)` | Follows the crate's own head counter |
 | Write Protect | `set_write_protect(drive, level)` | Follows the mount's read-only flag |
 | Fault | `set_fault(drive, level)` | Reads as not asserted |
-| Motor | `set_read_id_motor(drive, running)` | ID searches are not clocked against rotation |
+| Motor | `set_read_id_motor(drive, running)` | Nothing waits for the disk to turn |
 
 The fall-backs exist so that a host without a drive adapter still works.
 They are conveniences, not statements about hardware: an empty drive on a
@@ -115,7 +115,7 @@ own defaults, not established power-on values.
 - No DMA request or acknowledge signals. Bytes always move through the data
   register.
 - No flux or gaps, and no index signal. The index exists only inside the
-  clocked searches described under
+  waits described under
   [Rotation](timing-and-drive-interface.md#rotation). A disk is a list of
   sectors per track.
 

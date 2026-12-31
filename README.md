@@ -146,9 +146,10 @@ disagree with each other. The data sheet is silent on some of them.
   The data sheet's 13 and 27 microsecond service figures are guidance, not an
   exact limit. A clock-specific, revision-specific timing source is missing.
   ([emu198x#1831](https://github.com/emu198x/emu198x/issues/1831))
-- **Rotational position and ID-search timing.** Read ID follows the recorded
-  sector order, and the read and write paths approximate ID-search and
-  head-load timing.
+- **Rotational position and ID-search timing.** A sector image holds no
+  angular positions, so the crate works out where each ID passes the head
+  from the sector sizes. No measurement of a real track or controller backs
+  those positions, or the turn on which a Read Track of an empty track ends.
   ([emu198x#2520](https://github.com/emu198x/emu198x/issues/2520))
 - **The two-side and write-protect inputs on an empty drive.** Both share one
   pin on the +3. The crate takes TS and WP as inputs the host sets. What the
