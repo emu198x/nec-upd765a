@@ -130,6 +130,33 @@ Opcodes `42`, `62` (SK), `C2` (MT) and `E2` (MT and SK), on tracks with IDs
 A track missing from an otherwise present image gave `40 01 00 00 00 01 02`
 in the crate. The other emulators cannot be given that condition.
 
+## Waiting for the disk to turn
+
+I ran these on 31 December 2026, against this crate and MAME 0.289's +3. The
+track has nine 512-byte sectors numbered 1 to 9. The motor ran for 500 ms, or
+575 ms, from the index before each command, so the next index was 100 or 25 ms
+away. The head load time was 4 ms. Times are in milliseconds from the last
+command byte.
+
+| Command | Event | Crate, 500 | MAME, 500 | Crate, 575 | MAME, 575 |
+|---|---|---|---|---|---|
+| Read Deleted Data, sectors 4 and 5 | First byte of each | 179.0, 201.2 | 162.6, 181.4 | 104.0, 126.2 | 87.6, 106.4 |
+| Read Track, three sectors | First byte of each | 112.4, 134.6, 156.8 | 106.3, 125.1, 143.9 | 37.4, 59.6, 81.8 | 31.3, 50.1, 68.9 |
+| Read Track, no IDs | Result | 300.0 | 500.0 | 225.0 | 425.0 |
+| Scan Equal, sectors 4 and 5 | First request of each | 179.0, 201.2 | 161.4, 180.2 | 104.0, 126.2 | 86.4, 105.2 |
+| Write Deleted Data, sectors 4 and 5 | First request of each | 179.0, 201.2 | 161.4, 180.2 | 104.0, 126.2 | 86.4, 105.2 |
+| Format Track, two sectors | First request | 105.2 | 100.0 | 30.2 | 25.0 |
+| Format Track, two sectors | Result | 300.0 | 300.0 | 225.0 | 225.0 |
+
+Every one of them moves by the 75 ms the disk turned, in both. Both start Read
+Track and Format Track from the index, and end Format Track on the next one.
+
+What differs: MAME lays the sectors out with the image's gap length, so they
+are 18.8 ms apart, where the crate shares the turn equally and has them
+22.2 ms apart. MAME ends the Read Track with no IDs a turn later. It asks for
+the first ID of a format at the index, before writing the gap that precedes
+it.
+
 ## Read Data and Read Deleted Data
 
 ### CRC errors
