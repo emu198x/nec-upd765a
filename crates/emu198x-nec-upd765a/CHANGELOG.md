@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.11](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.10...emu198x-nec-upd765a-v0.1.11) - 2027-01-01
+
+### Fixed
+
+- accept a command after a seek that nobody acknowledged
+
 ## [0.1.10](https://github.com/emu198x/nec-upd765a/compare/emu198x-nec-upd765a-v0.1.9...emu198x-nec-upd765a-v0.1.10) - 2026-12-31
 
 ### Fixed
