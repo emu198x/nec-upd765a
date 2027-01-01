@@ -71,7 +71,7 @@ Interrupt codes:
 |---|---|---|
 | `00` | Normal termination | The command finished without error |
 | `40` | Abnormal termination | An error, an overrun, or reaching EOT without terminal count |
-| `80` | Invalid command | Unknown opcode; Sense Interrupt Status with nothing pending; a command refused because a seek is unacknowledged |
+| `80` | Invalid command | Unknown opcode; Sense Interrupt Status with nothing pending |
 | `C0` | READY changed | Reported through Sense Interrupt Status after polling sees a change |
 
 Three uses of abnormal termination are the crate's reading rather than
@@ -185,9 +185,7 @@ it.
 | The host issues Sense Interrupt Status | At once, even if other units have status waiting |
 
 Reading the main status register never lowers it. Reading the one-byte
-result of Invalid or Sense Drive Status does not lower it either. While a
-seek is unacknowledged, every command except Sense Interrupt Status is
-refused as Invalid, so a seek interrupt stays up through those refusals.
+result of Invalid or Sense Drive Status does not lower it either.
 
 In a read, taking the last byte both lowers the byte interrupt and raises
 the result interrupt. The crate lowers first, so the output ends high. In a

@@ -160,10 +160,10 @@ disagree with each other. The data sheet is silent on some of them.
   refuses to start when READY is false. What the controller does when READY
   drops partway through the preamble is unresolved.
   ([emu198x#1962](https://github.com/emu198x/emu198x/issues/1962))
-- **Acknowledging a seek interrupt.** The crate follows the data sheet and
-  rejects a new command until Sense Interrupt Status has acknowledged a seek
-  interrupt. Fuse deliberately relaxes this. I have no measurement from real
-  hardware to say which is right.
+- **Acknowledging a seek interrupt.** NEC's 1978 data sheet says a command is
+  invalid until Sense Interrupt Status has acknowledged a seek interrupt. The
+  crate accepts it, because two Spectrum +3 games depend on that. I have no
+  measurement of the status bits in between.
 - **Reset state of the non-DMA flag.** The source says the hardware's
   power-on and reset value of ND is not established by this model. A new
   controller starts in non-DMA mode, and hosts should issue Specify first.
