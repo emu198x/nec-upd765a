@@ -77,27 +77,27 @@ only for commands the processor terminates. It defines EN as access beyond
 the final sector (printed p17). It does not give the result for a command
 that reaches EOT with no terminal count.
 
-### An unacknowledged seek blocks other commands
+### A command after an unacknowledged seek
 
-After a Seek or Recalibrate completes, the crate rejects every command
-except Sense Interrupt Status until Sense Interrupt Status has been issued.
-A rejected command behaves as Invalid: one result byte, `80`. The pending
-seek status is kept.
+After a Seek or Recalibrate completes, the crate accepts any command, whether
+or not Sense Interrupt Status has been issued. The unit's seek status waits
+until Sense Interrupt Status collects it. A new Seek or Recalibrate for the
+same unit discards it, and leaves its own.
 
-The chip: the 1978 data sheet (printed p16) requires Sense Interrupt Status
-after a seek interrupt, and the Invalid section of the HTML transcription
-of the A/B data sheet is recorded as saying the same; I could not check the
-transcription. The A/B data sheet itself says the controller will not
-accept a read or write command while any drive-busy bit is set (printed
-5-11). Fuse relaxes
-this rule and MAME accepts other commands; the crate does not follow them.
-Nobody has measured which the hardware does.
+The chip: the 1978 data sheet (printed p16) says that Sense Interrupt Status
+must follow a seek interrupt, or the next command is treated as Invalid. Two
++3 games show that the controller in that machine does not do this. Platoon
+(Ocean, 1988) and The New Zealand Story (Ocean, 1989) send Recalibrate, Seek
+and Read Track without it. When the crate refused those commands, Platoon
+stopped with a disk error, and The New Zealand Story went on asking for side B
+after it was in the drive. Fuse and MAME accept the commands too.
 
-A READY change does not set this block; only a Seek or Recalibrate
-completion does. One Sense Interrupt Status lifts the block, even if other
-units still have completed seeks waiting.
+Nobody has measured the bits that software does not depend on, such as
+whether the busy bit and interrupt output stay set during the next command,
+as they do here.
 
-Tested by `unacknowledged_seek_rejects_other_command_without_losing_status`.
+Tested by `a_command_is_accepted_before_a_seek_is_acknowledged` and
+`a_loader_can_recalibrate_seek_and_read_without_sense_interrupt`.
 
 ## Invalid
 
@@ -272,8 +272,6 @@ whatever the slot holds, so a waiting READY-change status is lost.
 
 Issuing the command lowers the interrupt output immediately, even when
 other units still have status waiting. A later completion raises it again.
-It also lifts the block described under
-[An unacknowledged seek blocks other commands](#an-unacknowledged-seek-blocks-other-commands).
 
 A unit's busy bit in the main status register stays set from the start of a
 seek until the host reads the ST0 byte of the Sense Interrupt Status that

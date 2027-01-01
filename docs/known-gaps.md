@@ -208,10 +208,14 @@ drops.
 
 ### Commands before a seek is acknowledged
 
-The crate refuses every command except Sense Interrupt Status until a
-completed seek is acknowledged. Fuse relaxes that rule, and the suite's
-records say it does so for The New Zealand Story. So the strict rule may
-break that game, or other software, on a +3. Nobody has checked.
+The crate accepts them, against the 1978 data sheet, because two +3 games
+need it. See
+[A command after an unacknowledged seek](commands.md#a-command-after-an-unacknowledged-seek).
+How long the busy bit and the interrupt output last once such a command
+starts is not known.
+
+**To settle:** read the main status register of a real +3 after Recalibrate,
+Seek and a read, with no Sense Interrupt Status.
 
 ### Losing READY during Format Track
 

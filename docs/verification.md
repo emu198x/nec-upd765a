@@ -98,7 +98,7 @@ names no outside source: it holds the crate's behaviour and nothing more.
 | `tests/scan.rs` | The three scans, SH and SN, STP, MT, marks, errors | 1978 data sheet, printed p15 and Table 4 |
 | `tests/seek_readiness.rs` | Seek on a drive that is not ready | None; the header says it does not establish +3 wiring or step timing |
 | `tests/sense_interrupt.rs`, `tests/sis_busy.rs`, `tests/sis_interrupt.rs` | Sense Interrupt Status results, busy bits, the interrupt | None |
-| `tests/sis_ordering.rs` | Commands are refused until a seek is acknowledged | 1978 data sheet, printed p16; A/B data sheet, Invalid section (that section exists only in the HTML transcription) |
+| `tests/sis_ordering.rs` | Commands are accepted before a seek is acknowledged, and a new seek replaces the old status | Two +3 games, against the 1978 data sheet, printed p16 |
 | `tests/specify_step_rate.rs` | SRT sets the step interval | None |
 | `tests/transfer_signals.rs` | Transfer mode, EXM, byte and result interrupts | NEC's processor interface and Specify sections |
 | `tests/two_side_inputs.rs` | Two Side, READY and Write Protect are separate inputs | None |

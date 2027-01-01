@@ -369,7 +369,7 @@ No runs; the suite's records compare by reading source.
 |---|---|---|---|
 | Interrupt after Sense Interrupt Status with other units pending | Stays high until all are drained | Goes low when the command is written | Goes low |
 | Busy bit after a seek | Cleared when the seek completes | Cleared after the ST0 byte is read | As MAME |
-| Other commands before a seek is acknowledged | Allowed, deliberately | Allowed | Refused |
+| Other commands before a seek is acknowledged | Allowed, deliberately | Allowed | Allowed |
 | Recalibrate on a drive that is not ready | Reported as a READY change | ST0 `68` | ST0 `68` |
 | Seek on a drive that is not ready | Interrupt code `C0` | ST0 with NR, abnormal and SE | As MAME |
 | Result interrupt cleared at | Last result byte | First result byte | First |
@@ -377,6 +377,5 @@ No runs; the suite's records compare by reading source.
 MAME's source comments say its authors were unsure how the interrupt
 should behave with more than one event pending.
 
-The suite's records say Fuse relaxes the acknowledgement rule for one game
-and name it as The New Zealand Story. I did not check Fuse's source for
-that.
+A comment in Fuse's source says it relaxes the acknowledgement rule because
+The New Zealand Story does not work with it.

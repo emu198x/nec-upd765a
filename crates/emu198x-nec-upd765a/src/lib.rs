@@ -246,7 +246,8 @@ pub struct Upd765a {
     /// Rational phase at the host-tick boundary. Each drive is
     /// sampled every8192 FDC clocks:2.048ms at 4MHz (NEC A/B polling section).
     ready_poll_phase: u64,
-    /// Seek IRQ must be acknowledged by SIS before another command (NEC p16).
+    /// Whether a seek interrupt still waits for SIS. Nothing acts on it. Saved
+    /// states hold their fields by position, so it keeps its place.
     seek_attention_unacknowledged: bool,
     /// Four internal PCNs exist even when external US1 is not connected.
     /// Spectrum version-7 snapshots preserve these independently of head position.
@@ -731,14 +732,11 @@ impl Upd765a {
                 // First byte of a new command
                 self.cmd_buf.clear();
                 self.cmd_buf.push(val);
-                let (cmd, len) = if self.seek_attention_unacknowledged && val & 0x1f != 8 {
-                    // NEC Dec1978p16 and A/B Invalid section require SIS.
-                    // Fuse deliberately relaxes this for a compatibility case;
-                    // preserve that disagreement rather than imply conformance.
-                    (Command::None, 1)
-                } else {
-                    Self::decode_command(val)
-                };
+                // NEC, December 1978, p16, says a command that follows a seek
+                // interrupt without SIS is invalid. Ocean's +3 disks of
+                // Platoon (1988) and The New Zealand Story (1989) send
+                // Recalibrate, Seek and Read Track with no SIS, and ran.
+                let (cmd, len) = Self::decode_command(val);
                 self.command = cmd;
                 self.cmd_len = len;
 
@@ -808,6 +806,8 @@ impl Upd765a {
             pulses: 0,
             remaining: 0,
         };
+        // A new journey replaces a completion nobody collected.
+        self.seek_pending[unit].take_if(|st0| *st0 & 0x20 != 0);
         if target.is_none() {
             self.pcn[unit] = 0;
         }
