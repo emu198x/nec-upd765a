@@ -313,7 +313,16 @@ scan continues past its first sector, so there is no complete reference.
 
 Not verified against anything independent: the result C, H, R and N; the
 final status at EOT; STP with N = 0; MT; deleted marks with SK; whether SH
-with a CRC error should count as a hit. Scan does not test READY (above).
+with a CRC error should count as a hit. Scan tests READY only when the host
+supplies a motor level (above).
+
+A scan with STP = 2 can step over EOT. The crate ends it there at once, with
+ST0 `40`, EN set and SN set. The 1978 data sheet (printed p15) says the
+command ends abnormally when it meets the index hole, before EOT can be
+read. So with a motor level the crate ends such a scan too soon, by up to
+two turns. The sheet does not say how many index holes it takes, or whether
+ST1 then shows EN or ND. MAME steps by one whatever STP is, so it is no
+guide.
 
 **Issue:** [#1813](https://github.com/emu198x/emu198x/issues/1813).
 
